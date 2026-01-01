@@ -4,7 +4,7 @@ EPGStation 録画データ管理ツール
 docker-mirakurun-epgstationの録画データを一覧表示・削除するWebアプリケーション
 """
 
-from flask import Flask, render_template, jsonify, request, send_from_directory
+from flask import Flask, render_template, jsonify, request, send_from_directory, Response, stream_with_context
 from flask_cors import CORS
 import requests
 import json
@@ -500,6 +500,61 @@ def batch_protect_recorded():
         })
         
     except Exception as e:
+        return jsonify({
+            'status': 'error',
+            'message': f'エラーが発生しました: {str(e)}'
+        }), 500
+
+@app.route('/api/recorded/<int:recorded_id>/stream', methods=['GET'])
+def stream_recorded(recorded_id: int):
+    """録画済み番組をストリーミング再生"""
+    try:
+        # 録画情報を取得
+        info_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
+        info_response = requests.get(info_url, timeout=10)
+        info_response.raise_for_status()
+        recorded_info = info_response.json()
+        
+        # videoFilesから最初のファイルのIDを取得
+        video_files = recorded_info.get('videoFiles', [])
+        if not video_files:
+            return jsonify({
+                'status': 'error',
+                'message': 'ビデオファイルが見つかりません'
+            }), 404
+        
+        video_file_id = video_files[0]['id']
+        
+        # EPGStationのビデオファイルAPIからストリーミング
+        stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
+        
+        # ストリーミングリクエストを送信
+        stream_response = requests.get(stream_url, stream=True, timeout=30)
+        stream_response.raise_for_status()
+        
+        # レスポンスをプロキシ
+        def generate():
+            for chunk in stream_response.iter_content(chunk_size=8192):
+                if chunk:
+                    yield chunk
+        
+        return Response(
+            stream_with_context(generate()),
+            content_type=stream_response.headers.get('Content-Type', 'video/mp2t'),
+            headers={
+                'Accept-Ranges': 'bytes',
+                'Content-Length': stream_response.headers.get('Content-Length', ''),
+            }
+        )
+        
+    except requests.exceptions.RequestException as e:
+        print(f"ストリーミングエラー: {str(e)}")
+        return jsonify({
+            'status': 'error',
+            'message': f'ストリーミングエラー: {str(e)}'
+        }), 500
+    except Exception as e:
+        print(f"ストリーミングエラー（その他）: {str(e)}")
         return jsonify({
             'status': 'error',
             'message': f'エラーが発生しました: {str(e)}'

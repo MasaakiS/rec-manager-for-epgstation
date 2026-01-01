@@ -1117,8 +1117,8 @@
             const videoSource = document.getElementById('video-source');
             const videoTitle = document.getElementById('video-title');
 
-            // EPGStationの録画ファイルストリーミングURLを設定
-            const streamUrl = `${config.epgstation_url}/api/streams/recorded/${recordedId}/file?mode=0`;
+            // Flaskのストリーミングプロキシを使用
+            const streamUrl = `/api/recorded/${recordedId}/stream`;
             
             videoTitle.textContent = recordedName;
             videoSource.src = streamUrl;
