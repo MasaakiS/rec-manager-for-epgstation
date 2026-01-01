@@ -13,7 +13,7 @@ https://github.com/MasaakiS/RecManager
 - 📊 複数条件でのソート機能（日時、名前、サイズ、チャンネル）
 - ✅ チェックボックスによる選択
 - 🗑️ 選択した録画データの一括削除
-- 🌐 Webブラウザから簡単操作
+- � 選択した録画データの一括エンコード- 🔒 選択した録画データの一括保護/保護解除- �🌐 Webブラウザから簡単操作
 - 🎨 モダンでレスポンシブなUI
 
 ## 必要な環境
@@ -25,7 +25,7 @@ https://github.com/MasaakiS/RecManager
 
 1. このディレクトリに移動
 ```bash
-cd /path/to/RecManager
+cd /home/hogehoge/RecManager
 ```
 
 2. 必要なPythonパッケージをインストール
@@ -98,22 +98,79 @@ http://<サーバーのIPアドレス>:5000
    - 「選択した録画を削除」ボタンをクリック
    - 確認ダイアログで「削除する」をクリック
 
+6. **録画データのエンコード**
+   - エンコードしたい録画のチェックボックスをオンにする
+   - 「選択した録画をエンコード」ボタンをクリック
+   - エンコードモードを選択
+   - オプション（出力先、元ファイル削除）を設定
+   - 「エンコード開始」ボタンをクリック
+
+7. **録画データの保護設定**
+   - 保護設定を変更したい録画のチェックボックスをオンにする
+   - 「保護設定」ボタンをクリック
+   - 「保護する」または「保護解除」ボタンをクリック
+   - 保護された録画は誤削除を防ぐことができます
+
 ### 4. 注意事項
 
 - ⚠️ 削除した録画データは復元できません
-- 🔒 保護されている録画も選択可能ですが、APIの設定により削除できない場合があります
+- 🔒 **保護されている録画は削除できません**。削除するには先に保護を解除してください
 - 🎬 エンコード中の録画は選択できません
+- 💾 エンコード設定はEPGStationの設定ファイルに依存します
+- 🔄 エンコード・保護設定実行後、録画データは再読み込みされます
+- 🛡️ 保護機能はEPGStationの保護状態を変更します
+- 🚫 一括削除時、保護された録画は自動的にスキップされます
 
 ## API エンドポイント
 
 このツールは以下のAPIエンドポイントを提供します:
 
+### 設定関連
 - `GET /api/config` - 現在の設定を取得
 - `POST /api/config` - 設定を更新
+- `GET /api/epgstation/version` - EPGStationのバージョン情報を取得
+
+### 録画データ関連
 - `GET /api/recorded` - 録画データ一覧を取得
 - `DELETE /api/recorded/<id>` - 指定した録画を削除
 - `POST /api/recorded/batch-delete` - 複数の録画を一括削除
+
+### エンコード関連
+- `GET /api/encode/options` - エンコードモード一覧を取得
+- `POST /api/recorded/<id>/encode` - 指定した録画をエンコード
+- `POST /api/recorded/batch-encode` - 複数の録画を一括エンコード
+
+### 保護機能関連
+- `PUT /api/recorded/<id>/protect` - 指定した録画を保護
+- `PUT /api/recorded/<id>/unprotect` - 指定した録画の保護を解除
+- `POST /api/recorded/batch-protect` - 複数の録画を一括保護/保護解除
+
+### その他
 - `GET /api/channels` - チャンネル一覧を取得
+
+## EPGStation API仕様
+
+このツールはEPGStation v2 APIを使用しています。
+
+### EPGStation側のエンドポイント
+- `GET /api/version` - バージョン情報
+- `GET /api/recorded` - 録画一覧
+- `DELETE /api/recorded/{id}` - 録画削除
+- `POST /api/recorded/{id}/encode` - エンコード開始
+- `PUT /api/recorded/{id}/protect` - 保護設定
+- `DELETE /api/recorded/{id}/protect` - 保護解除
+- `GET /api/config` - 設定情報（エンコードモード含む）
+- `GET /api/channels` - チャンネル情報
+
+> **注意**: EPGStation v2.7.3以降で動作確認済み。保護機能はPUT/DELETEメソッドを使用します。
+- `POST /api/recorded/batch-delete` - 複数の録画を一括削除
+- `GET /api/channels` - チャンネル一覧を取得
+- `GET /api/encode/options` - エンコードオプションを取得
+- `POST /api/recorded/<id>/encode` - 指定した録画をエンコード
+- `POST /api/recorded/batch-encode` - 複数の録画を一括エンコード
+- `PUT /api/recorded/<id>/protect` - 指定した録画を保護
+- `PUT /api/recorded/<id>/unprotect` - 指定した録画の保護を解除
+- `POST /api/recorded/batch-protect` - 複数の録画を一括保護/保護解除
 
 ## トラブルシューティング
 
@@ -146,6 +203,13 @@ docker-compose logs epgstation
 - EPGStationのAPIが削除を許可しているか確認
 - 録画ファイルのパーミッションを確認
 - EPGStationのログでエラー詳細を確認
+
+### エンコードが開始されない
+
+- EPGStationのエンコード設定を確認（config.yml）
+- エンコード用のプリセット（モード）が正しく設定されているか確認
+- エンコードキューの状態を確認
+- ディスク容量を確認
 
 ## ファイル構成
 
@@ -194,7 +258,7 @@ MIT License
 このプロジェクトをGitで管理するには:
 
 ```bash
-cd /path/to/RecManager
+cd /home/hogehoge/RecManager
 
 # Gitリポジトリを初期化
 git init
@@ -217,6 +281,8 @@ git push -u origin main
 - 2026-01-01: 初版リリース
   - 録画データ一覧表示機能
   - 録画データ削除機能
+  - 録画データエンコード機能
+  - 録画データ保護/保護解除機能
   - 番組名検索機能
   - ソート機能（日時、名前、サイズ、チャンネル）
   - ファイルサイズ表示の改善

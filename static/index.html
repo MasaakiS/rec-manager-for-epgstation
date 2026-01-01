@@ -165,6 +165,28 @@
             box-shadow: 0 5px 15px rgba(40, 167, 69, 0.4);
         }
 
+        .btn-warning {
+            background: #ffc107;
+            color: #000;
+        }
+
+        .btn-warning:hover {
+            background: #e0a800;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(255, 193, 7, 0.4);
+        }
+
+        .btn-info {
+            background: #17a2b8;
+            color: white;
+        }
+
+        .btn-info:hover {
+            background: #138496;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(23, 162, 184, 0.4);
+        }
+
         .btn:disabled {
             opacity: 0.5;
             cursor: not-allowed;
@@ -348,6 +370,26 @@
             margin-left: 5px;
         }
 
+        .warning-text {
+            color: #dc3545;
+            font-weight: 600;
+            margin-top: 15px;
+            padding: 10px;
+            background: #f8d7da;
+            border: 1px solid #f5c6cb;
+            border-radius: 5px;
+        }
+
+        .info-text {
+            color: #856404;
+            background: #fff3cd;
+            border: 1px solid #ffeeba;
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 10px;
+            font-size: 0.95em;
+        }
+
         .empty-state {
             text-align: center;
             padding: 60px 20px;
@@ -433,6 +475,42 @@
             justify-content: flex-end;
             gap: 10px;
         }
+
+        .encode-options {
+            margin-bottom: 20px;
+        }
+
+        .encode-options label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #495057;
+        }
+
+        .encode-options select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #dee2e6;
+            border-radius: 5px;
+            font-size: 1em;
+        }
+
+        .encode-options .checkbox-option {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .encode-options .checkbox-option input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+        }
+
+        .encode-options .checkbox-option label {
+            margin: 0;
+            font-weight: normal;
+        }
     </style>
 </head>
 <body>
@@ -476,6 +554,12 @@
                 <button class="btn btn-danger" id="delete-btn" onclick="confirmDelete()" disabled>
                     選択した録画を削除
                 </button>
+                <button class="btn btn-warning" id="encode-btn" onclick="openEncodeModal()" disabled>
+                    選択した録画をエンコード
+                </button>
+                <button class="btn btn-info" id="protect-btn" onclick="openProtectModal()" disabled>
+                    保護設定
+                </button>
                 <button class="btn btn-primary" onclick="selectAll()">すべて選択</button>
                 <button class="btn btn-primary" onclick="deselectAll()">選択解除</button>
             </div>
@@ -512,8 +596,55 @@
                 <p style="color: #dc3545; font-weight: 600; margin-top: 10px;">この操作は取り消せません。</p>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-primary" onclick="closeModal()">キャンセル</button>
+                <button class="btn btn-primary" onclick="closeModal('delete-modal')">キャンセル</button>
                 <button class="btn btn-danger" onclick="executeDelete()">削除する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- エンコード設定モーダル -->
+    <div id="encode-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">エンコード設定</div>
+            <div class="modal-body">
+                <p id="encode-message">選択した録画データをエンコードします</p>
+                <div class="encode-options">
+                    <label for="encode-mode-select">エンコードモード:</label>
+                    <select id="encode-mode-select">
+                        <option value="">読み込み中...</option>
+                    </select>
+                    <div class="checkbox-option">
+                        <input type="checkbox" id="encode-output-original-dir" checked>
+                        <label for="encode-output-original-dir">元のディレクトリに出力する</label>
+                    </div>
+                    <div class="checkbox-option">
+                        <input type="checkbox" id="encode-remove-original">
+                        <label for="encode-remove-original">エンコード後に元ファイルを削除する</label>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary" onclick="closeModal('encode-modal')">キャンセル</button>
+                <button class="btn btn-warning" onclick="executeEncode()">エンコード開始</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 保護設定モーダル -->
+    <div id="protect-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">保護設定</div>
+            <div class="modal-body">
+                <p id="protect-message">選択した録画データの保護設定を変更します</p>
+                <p style="margin-top: 15px; color: #6c757d;">
+                    保護された録画は誤って削除されることを防ぎます。<br>
+                    ただし、このツールから明示的に削除することは可能です。
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary" onclick="closeModal('protect-modal')">キャンセル</button>
+                <button class="btn btn-info" onclick="executeProtect(true)">保護する</button>
+                <button class="btn btn-danger" onclick="executeProtect(false)">保護解除</button>
             </div>
         </div>
     </div>
@@ -525,10 +656,12 @@
         let config = {};
         let currentSort = 'date-desc';
         let searchQuery = '';
+        let encodeOptions = [];
 
         // 初期化
         document.addEventListener('DOMContentLoaded', async () => {
             await loadConfig();
+            await loadEncodeOptions();
             await loadRecorded();
         });
 
@@ -541,6 +674,32 @@
                 document.getElementById('epgstation-url').value = config.epgstation_url || '';
             } catch (error) {
                 console.error('設定の読み込みエラー:', error);
+            }
+        }
+
+        // エンコードオプションを読み込む
+        async function loadEncodeOptions() {
+            try {
+                const response = await fetch('/api/encode/options');
+                const data = await response.json();
+                if (data.status === 'ok') {
+                    encodeOptions = data.options || [];
+                    updateEncodeSelect();
+                }
+            } catch (error) {
+                console.error('エンコードオプションの読み込みエラー:', error);
+            }
+        }
+
+        // エンコードセレクトボックスを更新
+        function updateEncodeSelect() {
+            const select = document.getElementById('encode-mode-select');
+            if (encodeOptions.length === 0) {
+                select.innerHTML = '<option value="">エンコード設定が見つかりません</option>';
+            } else {
+                select.innerHTML = encodeOptions.map(opt => 
+                    `<option value="${escapeHtml(opt.name || opt.mode || opt)}">${escapeHtml(opt.name || opt.mode || opt)}</option>`
+                ).join('');
             }
         }
 
@@ -580,6 +739,10 @@
                 }
 
                 recordedData = data.records || [];
+                console.log('録画データ取得完了。件数:', recordedData.length);
+                if (recordedData.length > 0) {
+                    console.log('サンプルデータ（1件目）:', recordedData[0]);
+                }
                 document.getElementById('total-count').textContent = data.total || 0;
                 selectedIds.clear();
                 updateSelectedCount();
@@ -789,25 +952,67 @@
         function updateSelectedCount() {
             document.getElementById('selected-count').textContent = selectedIds.size;
             document.getElementById('delete-btn').disabled = selectedIds.size === 0;
+            document.getElementById('encode-btn').disabled = selectedIds.size === 0;
+            document.getElementById('protect-btn').disabled = selectedIds.size === 0;
         }
 
         // 削除確認
         function confirmDelete() {
             if (selectedIds.size === 0) return;
 
-            document.getElementById('delete-message').textContent = 
-                `${selectedIds.size}件の録画データを削除しますか?`;
+            // 保護されている録画をチェック
+            const protectedRecords = filteredData.filter(record => 
+                selectedIds.has(record.id) && record.isProtected
+            );
+
+            let message = `${selectedIds.size}件の録画データを削除しますか?`;
+            
+            if (protectedRecords.length > 0) {
+                message = `選択した${selectedIds.size}件のうち、${protectedRecords.length}件が保護されています。\n\n保護されている録画は削除されません。先に保護を解除してください。\n\n残りの${selectedIds.size - protectedRecords.length}件を削除しますか?`;
+                
+                if (selectedIds.size === protectedRecords.length) {
+                    showMessage('選択した録画はすべて保護されています。削除するには先に保護を解除してください。', 'error');
+                    return;
+                }
+            }
+
+            document.getElementById('delete-message').innerHTML = message.replace(/\n/g, '<br>');
             document.getElementById('delete-modal').style.display = 'block';
         }
 
         // モーダルを閉じる
-        function closeModal() {
-            document.getElementById('delete-modal').style.display = 'none';
+        function closeModal(modalId) {
+            if (modalId) {
+                document.getElementById(modalId).style.display = 'none';
+            } else {
+                // 後方互換性のため
+                document.getElementById('delete-modal').style.display = 'none';
+                document.getElementById('encode-modal').style.display = 'none';
+                document.getElementById('protect-modal').style.display = 'none';
+            }
+        }
+
+        // エンコードモーダルを開く
+        function openEncodeModal() {
+            if (selectedIds.size === 0) return;
+
+            document.getElementById('encode-message').textContent = 
+                `${selectedIds.size}件の録画データをエンコードします`;
+            document.getElementById('encode-modal').style.display = 'block';
+        }
+
+        // 保護モーダルを開く
+        function openProtectModal() {
+            if (selectedIds.size === 0) return;
+
+            document.getElementById('protect-message').textContent = 
+                `${selectedIds.size}件の録画データの保護設定を変更します`;
+            document.getElementById('protect-modal').style.display = 'block';
         }
 
         // 削除を実行
         async function executeDelete() {
-            closeModal();
+            closeModal('delete-modal');
 
             const content = document.getElementById('content');
             content.innerHTML = '<div class="loading"><div class="spinner"></div><div>削除中...</div></div>';
@@ -824,10 +1029,29 @@
                 const data = await response.json();
 
                 if (data.status === 'ok') {
-                    showMessage(`${data.success_count}件の録画を削除しました。`, 'success');
-                    if (data.error_count > 0) {
-                        showMessage(`${data.error_count}件の削除に失敗しました。`, 'error');
+                    let messages = [];
+                    
+                    if (data.success_count > 0) {
+                        messages.push(`${data.success_count}件の録画を削除しました。`);
                     }
+                    
+                    if (data.protected_count > 0) {
+                        const protectedNames = data.protected_ids.map(p => p.name).join('、');
+                        messages.push(`${data.protected_count}件の録画は保護されているため削除されませんでした: ${protectedNames}`);
+                    }
+                    
+                    if (data.error_count > 0) {
+                        messages.push(`${data.error_count}件の削除に失敗しました。`);
+                    }
+                    
+                    if (data.success_count > 0) {
+                        showMessage(messages[0], 'success');
+                    }
+                    
+                    if (data.protected_count > 0 || data.error_count > 0) {
+                        messages.slice(1).forEach(msg => showMessage(msg, 'error'));
+                    }
+                    
                     await loadRecorded();
                 } else {
                     throw new Error(data.message);
@@ -835,6 +1059,96 @@
 
             } catch (error) {
                 showMessage('削除に失敗しました: ' + error.message, 'error');
+                await loadRecorded();
+            }
+        }
+
+        // エンコードを実行
+        async function executeEncode() {
+            const encodeMode = document.getElementById('encode-mode-select').value;
+            const isOutputOriginalDir = document.getElementById('encode-output-original-dir').checked;
+            const removeOriginal = document.getElementById('encode-remove-original').checked;
+
+            if (!encodeMode) {
+                showMessage('エンコードモードを選択してください', 'error');
+                return;
+            }
+
+            closeModal('encode-modal');
+
+            const content = document.getElementById('content');
+            content.innerHTML = '<div class="loading"><div class="spinner"></div><div>エンコード開始中...</div></div>';
+
+            try {
+                const response = await fetch('/api/recorded/batch-encode', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ 
+                        ids: Array.from(selectedIds),
+                        mode: encodeMode,
+                        isOutputTheOriginalDirectory: isOutputOriginalDir,
+                        removeOriginal: removeOriginal
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.status === 'ok') {
+                    showMessage(`${data.success_count}件の録画のエンコードを開始しました。`, 'success');
+                    if (data.error_count > 0) {
+                        showMessage(`${data.error_count}件のエンコード開始に失敗しました。`, 'error');
+                    }
+                    await loadRecorded();
+                } else {
+                    throw new Error(data.message);
+                }
+
+            } catch (error) {
+                showMessage('エンコード開始に失敗しました: ' + error.message, 'error');
+                await loadRecorded();
+            }
+        }
+
+        // 保護を実行
+        async function executeProtect(isProtected) {
+            closeModal('protect-modal');
+
+            const content = document.getElementById('content');
+            const action = isProtected ? '保護設定' : '保護解除';
+            content.innerHTML = `<div class="loading"><div class="spinner"></div><div>${action}中...</div></div>`;
+
+            try {
+                const response = await fetch('/api/recorded/batch-protect', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ 
+                        ids: Array.from(selectedIds),
+                        isProtected: isProtected
+                    })
+                });
+
+                const data = await response.json();
+                console.log('保護設定レスポンス:', data);
+
+                if (data.status === 'ok') {
+                    showMessage(`${data.success_count}件の録画を${data.action}しました。`, 'success');
+                    if (data.error_count > 0) {
+                        showMessage(`${data.error_count}件の${data.action}に失敗しました。`, 'error');
+                    }
+                    
+                    // データを再読み込み
+                    selectedIds.clear();
+                    await loadRecorded();
+                } else {
+                    throw new Error(data.message);
+                }
+
+            } catch (error) {
+                showMessage(`${action}に失敗しました: ` + error.message, 'error');
                 await loadRecorded();
             }
         }
@@ -879,9 +1193,15 @@
 
         // モーダルの外側をクリックで閉じる
         window.onclick = function(event) {
-            const modal = document.getElementById('delete-modal');
-            if (event.target === modal) {
-                closeModal();
+            const deleteModal = document.getElementById('delete-modal');
+            const encodeModal = document.getElementById('encode-modal');
+            const protectModal = document.getElementById('protect-modal');
+            if (event.target === deleteModal) {
+                closeModal('delete-modal');
+            } else if (event.target === encodeModal) {
+                closeModal('encode-modal');
+            } else if (event.target === protectModal) {
+                closeModal('protect-modal');
             }
         }
     </script>
