@@ -537,34 +537,55 @@ def stream_recorded(recorded_id: int):
             }), 404
         
         video_file_id = video_files[0]['id']
-        print(f"ビデオファイルID: {video_file_id}")
+        video_file_size = video_files[0].get('size', 0)
+        print(f"ビデオファイルID: {video_file_id}, サイズ: {video_file_size}")
         
         # EPGStationのビデオファイルAPIからストリーミング
         stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
         print(f"ストリーミングURL: {stream_url}")
         
+        # Rangeリクエストのヘッダーを取得
+        range_header = request.headers.get('Range')
+        headers = {}
+        
+        if range_header:
+            # Rangeリクエストがある場合はそれを転送
+            headers['Range'] = range_header
+            print(f"Range リクエスト: {range_header}")
+        
         # ストリーミングリクエストを送信
-        stream_response = requests.get(stream_url, stream=True, timeout=30)
+        stream_response = requests.get(stream_url, headers=headers, stream=True, timeout=30)
         stream_response.raise_for_status()
         
-        print(f"ストリーミング開始: Content-Type={stream_response.headers.get('Content-Type')}")
+        print(f"ストリーミング開始: Content-Type={stream_response.headers.get('Content-Type')}, Status={stream_response.status_code}")
         
         # レスポンスをプロキシ
         def generate():
             try:
-                for chunk in stream_response.iter_content(chunk_size=8192):
+                for chunk in stream_response.iter_content(chunk_size=1024*1024):  # 1MBチャンク
                     if chunk:
                         yield chunk
             except Exception as e:
                 print(f"ストリーミング中断: {str(e)}")
         
+        # レスポンスヘッダーを構築
+        response_headers = {
+            'Accept-Ranges': 'bytes',
+        }
+        
+        # Content-Lengthを追加（Rangeリクエストの場合は元のレスポンスから）
+        if stream_response.headers.get('Content-Length'):
+            response_headers['Content-Length'] = stream_response.headers.get('Content-Length')
+        
+        # Content-Rangeを追加（Rangeリクエストの場合）
+        if stream_response.headers.get('Content-Range'):
+            response_headers['Content-Range'] = stream_response.headers.get('Content-Range')
+        
         return Response(
             stream_with_context(generate()),
+            status=stream_response.status_code,  # 206 Partial Content or 200 OK
             content_type=stream_response.headers.get('Content-Type', 'video/mp2t'),
-            headers={
-                'Accept-Ranges': 'bytes',
-                'Content-Length': stream_response.headers.get('Content-Length', ''),
-            }
+            headers=response_headers
         )
         
     except requests.exceptions.HTTPError as e:
