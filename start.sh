@@ -1,0 +1,45 @@
+#!/bin/bash
+
+# EPGStation 録画データ管理ツール 起動スクリプト
+
+echo "=========================================="
+echo "EPGStation 録画データ管理ツール"
+echo "=========================================="
+
+# Pythonのバージョンチェック
+if ! command -v python3 &> /dev/null; then
+    echo "エラー: Python3がインストールされていません"
+    exit 1
+fi
+
+echo "Python バージョン: $(python3 --version)"
+
+# 依存パッケージのインストール確認
+if [ ! -d "venv" ]; then
+    echo ""
+    echo "仮想環境が見つかりません。作成しますか？ (y/n)"
+    read -r answer
+    if [ "$answer" = "y" ]; then
+        echo "仮想環境を作成中..."
+        python3 -m venv venv
+        echo "依存パッケージをインストール中..."
+        source venv/bin/activate
+        pip install -r requirements.txt
+    else
+        echo "依存パッケージをインストール中..."
+        pip install -r requirements.txt
+    fi
+else
+    echo "仮想環境を有効化中..."
+    source venv/bin/activate
+fi
+
+echo ""
+echo "アプリケーションを起動します..."
+echo "ブラウザで http://localhost:5000 にアクセスしてください"
+echo "終了するには Ctrl+C を押してください"
+echo "=========================================="
+echo ""
+
+# アプリケーションの起動
+python3 app.py

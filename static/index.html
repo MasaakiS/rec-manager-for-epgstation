@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EPGStation 録画データ管理ツール</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            opacity: 0.9;
+            font-size: 1.1em;
+        }
+
+        .config-section {
+            background: #f8f9fa;
+            padding: 20px 30px;
+            border-bottom: 2px solid #e9ecef;
+        }
+
+        .config-form {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .config-form label {
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .config-form input {
+            padding: 10px 15px;
+            border: 2px solid #dee2e6;
+            border-radius: 5px;
+            font-size: 1em;
+            flex: 1;
+            min-width: 250px;
+        }
+
+        .search-section {
+            padding: 20px 30px;
+            background: white;
+            border-bottom: 2px solid #e9ecef;
+        }
+
+        .search-box {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .search-box input {
+            flex: 1;
+            padding: 12px 20px;
+            border: 2px solid #dee2e6;
+            border-radius: 25px;
+            font-size: 1em;
+            transition: border-color 0.3s;
+        }
+
+        .search-box input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .search-box button {
+            padding: 12px 30px;
+            border-radius: 25px;
+        }
+
+        .sort-controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            margin-top: 10px;
+        }
+
+        .sort-controls label {
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .sort-controls select {
+            padding: 8px 15px;
+            border: 2px solid #dee2e6;
+            border-radius: 5px;
+            font-size: 0.95em;
+            cursor: pointer;
+        }
+
+        .btn {
+            padding: 10px 25px;
+            border: none;
+            border-radius: 5px;
+            font-size: 1em;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-weight: 600;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-danger {
+            background: #dc3545;
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #c82333;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(220, 53, 69, 0.4);
+        }
+
+        .btn-success {
+            background: #28a745;
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #218838;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(40, 167, 69, 0.4);
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .controls {
+            padding: 20px 30px;
+            background: white;
+            border-bottom: 2px solid #e9ecef;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .controls-left {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            font-size: 0.95em;
+            color: #6c757d;
+        }
+
+        .stat-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .stat-value {
+            font-weight: 700;
+            color: #495057;
+        }
+
+        .content {
+            padding: 30px;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 50px;
+            font-size: 1.2em;
+            color: #6c757d;
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 40px;
+            height: 40px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 15px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .error {
+            background: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+            padding: 15px 20px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+
+        .success {
+            background: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+            padding: 15px 20px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+
+        .recorded-table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        .recorded-table thead {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .recorded-table th {
+            padding: 15px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 0.95em;
+        }
+
+        .recorded-table th.checkbox-col {
+            width: 50px;
+            text-align: center;
+        }
+
+        .recorded-table td {
+            padding: 15px;
+            border-bottom: 1px solid #e9ecef;
+        }
+
+        .recorded-table tbody tr:hover {
+            background: #f8f9fa;
+        }
+
+        .recorded-table tbody tr.selected {
+            background: #e7f3ff;
+        }
+
+        .checkbox-col {
+            text-align: center;
+        }
+
+        .checkbox-col input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+
+        .program-name {
+            font-weight: 600;
+            color: #212529;
+            margin-bottom: 5px;
+        }
+
+        .program-info {
+            font-size: 0.9em;
+            color: #6c757d;
+        }
+
+        .channel-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            background: #e9ecef;
+            border-radius: 3px;
+            font-size: 0.85em;
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .file-size {
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .protected-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            background: #ffc107;
+            color: #000;
+            border-radius: 3px;
+            font-size: 0.85em;
+            font-weight: 600;
+            margin-left: 5px;
+        }
+
+        .encoding-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            background: #17a2b8;
+            color: white;
+            border-radius: 3px;
+            font-size: 0.85em;
+            font-weight: 600;
+            margin-left: 5px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #6c757d;
+        }
+
+        .empty-state-icon {
+            font-size: 4em;
+            margin-bottom: 20px;
+            opacity: 0.5;
+        }
+
+        .pagination {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 30px;
+            align-items: center;
+        }
+
+        .pagination button {
+            padding: 8px 15px;
+        }
+
+        .pagination .page-info {
+            color: #6c757d;
+            font-weight: 600;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            animation: fadeIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        .modal-content {
+            background: white;
+            margin: 10% auto;
+            padding: 30px;
+            border-radius: 10px;
+            max-width: 500px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            animation: slideIn 0.3s;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateY(-50px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        .modal-header {
+            font-size: 1.5em;
+            font-weight: 700;
+            margin-bottom: 20px;
+            color: #212529;
+        }
+
+        .modal-body {
+            margin-bottom: 20px;
+            color: #495057;
+            line-height: 1.6;
+        }
+
+        .modal-footer {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>📺 EPGStation 録画データ管理ツール</h1>
+            <p>録画データの一覧表示・削除管理</p>
+        </div>
+
+        <div class="config-section">
+            <div class="config-form">
+                <label>EPGStation URL:</label>
+                <input type="text" id="epgstation-url" placeholder="http://localhost:8888">
+                <button class="btn btn-primary" onclick="updateConfig()">設定を保存</button>
+                <button class="btn btn-success" onclick="loadRecorded()">再読み込み</button>
+            </div>
+        </div>
+
+        <div class="search-section">
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="🔍 番組名で検索..." onkeyup="handleSearch(event)">
+                <button class="btn btn-primary" onclick="applySearch()">検索</button>
+                <button class="btn btn-primary" onclick="clearSearch()">クリア</button>
+            </div>
+            <div class="sort-controls">
+                <label>並び替え:</label>
+                <select id="sort-select" onchange="applySort()">
+                    <option value="date-desc">録画日時（新しい順）</option>
+                    <option value="date-asc">録画日時（古い順）</option>
+                    <option value="name-asc">番組名（昇順）</option>
+                    <option value="name-desc">番組名（降順）</option>
+                    <option value="size-desc">サイズ（大きい順）</option>
+                    <option value="size-asc">サイズ（小さい順）</option>
+                    <option value="channel-asc">チャンネル（昇順）</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="controls">
+            <div class="controls-left">
+                <button class="btn btn-danger" id="delete-btn" onclick="confirmDelete()" disabled>
+                    選択した録画を削除
+                </button>
+                <button class="btn btn-primary" onclick="selectAll()">すべて選択</button>
+                <button class="btn btn-primary" onclick="deselectAll()">選択解除</button>
+            </div>
+            <div class="stats">
+                <div class="stat-item">
+                    <span>総録画数:</span>
+                    <span class="stat-value" id="total-count">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>表示数:</span>
+                    <span class="stat-value" id="display-count">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>選択数:</span>
+                    <span class="stat-value" id="selected-count">0</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="content" id="content">
+            <div class="loading">
+                <div class="spinner"></div>
+                <div>読み込み中...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 削除確認モーダル -->
+    <div id="delete-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">削除の確認</div>
+            <div class="modal-body">
+                <p id="delete-message">選択した録画データを削除しますか？</p>
+                <p style="color: #dc3545; font-weight: 600; margin-top: 10px;">この操作は取り消せません。</p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary" onclick="closeModal()">キャンセル</button>
+                <button class="btn btn-danger" onclick="executeDelete()">削除する</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let recordedData = [];
+        let filteredData = [];
+        let selectedIds = new Set();
+        let config = {};
+        let currentSort = 'date-desc';
+        let searchQuery = '';
+
+        // 初期化
+        document.addEventListener('DOMContentLoaded', async () => {
+            await loadConfig();
+            await loadRecorded();
+        });
+
+        // 設定を読み込む
+        async function loadConfig() {
+            try {
+                const response = await fetch('/api/config');
+                const data = await response.json();
+                config = data;
+                document.getElementById('epgstation-url').value = config.epgstation_url || '';
+            } catch (error) {
+                console.error('設定の読み込みエラー:', error);
+            }
+        }
+
+        // 設定を更新
+        async function updateConfig() {
+            const url = document.getElementById('epgstation-url').value;
+            try {
+                const response = await fetch('/api/config', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ epgstation_url: url })
+                });
+                const data = await response.json();
+                if (data.status === 'ok') {
+                    showMessage('設定を保存しました', 'success');
+                    config = data.config;
+                    await loadRecorded();
+                }
+            } catch (error) {
+                showMessage('設定の保存に失敗しました: ' + error.message, 'error');
+            }
+        }
+
+        // 録画データを読み込む
+        async function loadRecorded() {
+            const content = document.getElementById('content');
+            content.innerHTML = '<div class="loading"><div class="spinner"></div><div>読み込み中...</div></div>';
+
+            try {
+                const response = await fetch('/api/recorded?limit=1000');
+                const data = await response.json();
+
+                if (data.status === 'error') {
+                    throw new Error(data.message);
+                }
+
+                recordedData = data.records || [];
+                document.getElementById('total-count').textContent = data.total || 0;
+                selectedIds.clear();
+                updateSelectedCount();
+                applyFiltersAndSort();
+
+            } catch (error) {
+                content.innerHTML = `
+                    <div class="error">
+                        <strong>エラー:</strong> ${error.message}<br>
+                        EPGStationのURLが正しいか、サービスが起動しているか確認してください。
+                    </div>
+                `;
+            }
+        }
+
+        // 検索を適用
+        function applySearch() {
+            searchQuery = document.getElementById('search-input').value.trim();
+            applyFiltersAndSort();
+        }
+
+        // 検索をクリア
+        function clearSearch() {
+            document.getElementById('search-input').value = '';
+            searchQuery = '';
+            applyFiltersAndSort();
+        }
+
+        // Enterキーで検索
+        function handleSearch(event) {
+            if (event.key === 'Enter') {
+                applySearch();
+            }
+        }
+
+        // ソートを適用
+        function applySort() {
+            currentSort = document.getElementById('sort-select').value;
+            applyFiltersAndSort();
+        }
+
+        // フィルタとソートを適用
+        function applyFiltersAndSort() {
+            // 検索フィルタ
+            if (searchQuery) {
+                filteredData = recordedData.filter(record => {
+                    const name = (record.name || '').toLowerCase();
+                    const query = searchQuery.toLowerCase();
+                    return name.includes(query);
+                });
+            } else {
+                filteredData = [...recordedData];
+            }
+
+            // ソート
+            filteredData.sort((a, b) => {
+                switch (currentSort) {
+                    case 'date-desc':
+                        return (b.startAt || 0) - (a.startAt || 0);
+                    case 'date-asc':
+                        return (a.startAt || 0) - (b.startAt || 0);
+                    case 'name-asc':
+                        return (a.name || '').localeCompare(b.name || '', 'ja');
+                    case 'name-desc':
+                        return (b.name || '').localeCompare(a.name || '', 'ja');
+                    case 'size-desc':
+                        return getTotalFileSize(b) - getTotalFileSize(a);
+                    case 'size-asc':
+                        return getTotalFileSize(a) - getTotalFileSize(b);
+                    case 'channel-asc':
+                        return (a.channelName || '').localeCompare(b.channelName || '', 'ja');
+                    default:
+                        return 0;
+                }
+            });
+
+            document.getElementById('display-count').textContent = filteredData.length;
+            renderTable();
+        }
+
+        // 録画の総ファイルサイズを取得
+        function getTotalFileSize(record) {
+            if (record.fileSize) return record.fileSize;
+            if (record.videoFiles && record.videoFiles.length > 0) {
+                return record.videoFiles.reduce((total, file) => total + (file.size || 0), 0);
+            }
+            return 0;
+        }
+
+        // テーブルをレンダリング
+        function renderTable() {
+            const content = document.getElementById('content');
+
+            if (filteredData.length === 0) {
+                const message = searchQuery 
+                    ? `「${searchQuery}」に一致する録画データが見つかりませんでした`
+                    : '録画データがありません';
+                content.innerHTML = `
+                    <div class="empty-state">
+                        <div class="empty-state-icon">📭</div>
+                        <h2>${message}</h2>
+                        <p>EPGStationに録画データが存在しないか、接続に問題がある可能性があります。</p>
+                    </div>
+                `;
+                return;
+            }
+
+            let html = `
+                <table class="recorded-table">
+                    <thead>
+                        <tr>
+                            <th class="checkbox-col">
+                                <input type="checkbox" id="select-all-checkbox" onchange="toggleSelectAll(this)">
+                            </th>
+                            <th>番組名</th>
+                            <th>チャンネル</th>
+                            <th>日時</th>
+                            <th>サイズ</th>
+                            <th>状態</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            filteredData.forEach(record => {
+                const startDate = new Date(record.startAt);
+                const fileSize = formatFileSize(getTotalFileSize(record));
+                const isChecked = selectedIds.has(record.id) ? 'checked' : '';
+                const rowClass = selectedIds.has(record.id) ? 'selected' : '';
+
+                html += `
+                    <tr class="${rowClass}">
+                        <td class="checkbox-col">
+                            <input type="checkbox" ${isChecked} 
+                                   onchange="toggleSelect(${record.id}, this.checked)"
+                                   ${record.isEncoding ? 'disabled' : ''}>
+                        </td>
+                        <td>
+                            <div class="program-name">${escapeHtml(record.name)}</div>
+                            ${record.description ? `<div class="program-info">${escapeHtml(record.description.substring(0, 100))}${record.description.length > 100 ? '...' : ''}</div>` : ''}
+                        </td>
+                        <td>
+                            <span class="channel-badge">${escapeHtml(record.channelName)}</span>
+                        </td>
+                        <td>
+                            <div>${startDate.toLocaleDateString('ja-JP')}</div>
+                            <div class="program-info">${startDate.toLocaleTimeString('ja-JP')}</div>
+                        </td>
+                        <td>
+                            <span class="file-size">${fileSize}</span>
+                        </td>
+                        <td>
+                            ${record.isProtected ? '<span class="protected-badge">保護</span>' : ''}
+                            ${record.isEncoding ? '<span class="encoding-badge">エンコード中</span>' : ''}
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                    </tbody>
+                </table>
+            `;
+
+            content.innerHTML = html;
+        }
+
+        // 選択切り替え
+        function toggleSelect(id, checked) {
+            if (checked) {
+                selectedIds.add(id);
+            } else {
+                selectedIds.delete(id);
+            }
+            updateSelectedCount();
+            applyFiltersAndSort();
+        }
+
+        // 全選択切り替え
+        function toggleSelectAll(checkbox) {
+            if (checkbox.checked) {
+                selectAll();
+            } else {
+                deselectAll();
+            }
+        }
+
+        // すべて選択
+        function selectAll() {
+            filteredData.forEach(record => {
+                if (!record.isEncoding) {
+                    selectedIds.add(record.id);
+                }
+            });
+            updateSelectedCount();
+            applyFiltersAndSort();
+        }
+
+        // 選択解除
+        function deselectAll() {
+            selectedIds.clear();
+            updateSelectedCount();
+            applyFiltersAndSort();
+        }
+
+        // 選択数を更新
+        function updateSelectedCount() {
+            document.getElementById('selected-count').textContent = selectedIds.size;
+            document.getElementById('delete-btn').disabled = selectedIds.size === 0;
+        }
+
+        // 削除確認
+        function confirmDelete() {
+            if (selectedIds.size === 0) return;
+
+            document.getElementById('delete-message').textContent = 
+                `${selectedIds.size}件の録画データを削除しますか?`;
+            document.getElementById('delete-modal').style.display = 'block';
+        }
+
+        // モーダルを閉じる
+        function closeModal() {
+            document.getElementById('delete-modal').style.display = 'none';
+        }
+
+        // 削除を実行
+        async function executeDelete() {
+            closeModal();
+
+            const content = document.getElementById('content');
+            content.innerHTML = '<div class="loading"><div class="spinner"></div><div>削除中...</div></div>';
+
+            try {
+                const response = await fetch('/api/recorded/batch-delete', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ ids: Array.from(selectedIds) })
+                });
+
+                const data = await response.json();
+
+                if (data.status === 'ok') {
+                    showMessage(`${data.success_count}件の録画を削除しました。`, 'success');
+                    if (data.error_count > 0) {
+                        showMessage(`${data.error_count}件の削除に失敗しました。`, 'error');
+                    }
+                    await loadRecorded();
+                } else {
+                    throw new Error(data.message);
+                }
+
+            } catch (error) {
+                showMessage('削除に失敗しました: ' + error.message, 'error');
+                await loadRecorded();
+            }
+        }
+
+        // メッセージを表示
+        function showMessage(message, type) {
+            const content = document.getElementById('content');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = type;
+            messageDiv.textContent = message;
+            content.insertBefore(messageDiv, content.firstChild);
+
+            setTimeout(() => {
+                messageDiv.remove();
+            }, 5000);
+        }
+
+        // ファイルサイズをフォーマット
+        function formatFileSize(bytes) {
+            if (!bytes) return '不明';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let size = bytes;
+            let unitIndex = 0;
+            while (size >= 1024 && unitIndex < units.length - 1) {
+                size /= 1024;
+                unitIndex++;
+            }
+            return `${size.toFixed(2)} ${units[unitIndex]}`;
+        }
+
+        // HTMLエスケープ
+        function escapeHtml(text) {
+            const map = {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            };
+            return text ? text.replace(/[&<>"']/g, m => map[m]) : '';
+        }
+
+        // モーダルの外側をクリックで閉じる
+        window.onclick = function(event) {
+            const modal = document.getElementById('delete-modal');
+            if (event.target === modal) {
+                closeModal();
+            }
+        }
+    </script>
+</body>
+</html>
