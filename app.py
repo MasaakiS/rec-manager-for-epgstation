@@ -511,32 +511,51 @@ def stream_recorded(recorded_id: int):
     try:
         # 録画情報を取得
         info_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
+        print(f"録画情報取得: {info_url}")
+        
         info_response = requests.get(info_url, timeout=10)
+        
+        if info_response.status_code == 404:
+            print(f"録画ID {recorded_id} が見つかりません")
+            return jsonify({
+                'status': 'error',
+                'message': f'録画ID {recorded_id} が見つかりません'
+            }), 404
+        
         info_response.raise_for_status()
         recorded_info = info_response.json()
+        print(f"録画情報: {recorded_info.get('name', '不明')}")
         
         # videoFilesから最初のファイルのIDを取得
         video_files = recorded_info.get('videoFiles', [])
         if not video_files:
+            print("ビデオファイルが見つかりません")
             return jsonify({
                 'status': 'error',
-                'message': 'ビデオファイルが見つかりません'
+                'message': 'この録画にはビデオファイルがありません'
             }), 404
         
         video_file_id = video_files[0]['id']
+        print(f"ビデオファイルID: {video_file_id}")
         
         # EPGStationのビデオファイルAPIからストリーミング
         stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
+        print(f"ストリーミングURL: {stream_url}")
         
         # ストリーミングリクエストを送信
         stream_response = requests.get(stream_url, stream=True, timeout=30)
         stream_response.raise_for_status()
         
+        print(f"ストリーミング開始: Content-Type={stream_response.headers.get('Content-Type')}")
+        
         # レスポンスをプロキシ
         def generate():
-            for chunk in stream_response.iter_content(chunk_size=8192):
-                if chunk:
-                    yield chunk
+            try:
+                for chunk in stream_response.iter_content(chunk_size=8192):
+                    if chunk:
+                        yield chunk
+            except Exception as e:
+                print(f"ストリーミング中断: {str(e)}")
         
         return Response(
             stream_with_context(generate()),
@@ -547,14 +566,22 @@ def stream_recorded(recorded_id: int):
             }
         )
         
-    except requests.exceptions.RequestException as e:
-        print(f"ストリーミングエラー: {str(e)}")
+    except requests.exceptions.HTTPError as e:
+        print(f"HTTPエラー: {e.response.status_code} - {str(e)}")
         return jsonify({
             'status': 'error',
-            'message': f'ストリーミングエラー: {str(e)}'
+            'message': f'ストリーミングエラー: {e.response.status_code}'
+        }), e.response.status_code if hasattr(e, 'response') else 500
+    except requests.exceptions.RequestException as e:
+        print(f"リクエストエラー: {str(e)}")
+        return jsonify({
+            'status': 'error',
+            'message': f'接続エラー: {str(e)}'
         }), 500
     except Exception as e:
-        print(f"ストリーミングエラー（その他）: {str(e)}")
+        print(f"予期しないエラー: {str(e)}")
+        import traceback
+        traceback.print_exc()
         return jsonify({
             'status': 'error',
             'message': f'エラーが発生しました: {str(e)}'
