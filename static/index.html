@@ -511,6 +511,101 @@
             margin: 0;
             font-weight: normal;
         }
+
+        /* 動画プレーヤーモーダル */
+        .video-modal {
+            display: none;
+            position: fixed;
+            z-index: 2000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            animation: fadeIn 0.3s;
+        }
+
+        .video-modal-content {
+            position: relative;
+            margin: 2% auto;
+            width: 90%;
+            max-width: 1200px;
+            height: 90vh;
+            background: #000;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .video-modal-header {
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 15px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .video-modal-header h3 {
+            margin: 0;
+            font-size: 1.2em;
+        }
+
+        .video-modal-close {
+            background: transparent;
+            border: none;
+            color: white;
+            font-size: 2em;
+            cursor: pointer;
+            padding: 0;
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            transition: background 0.3s;
+        }
+
+        .video-modal-close:hover {
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        .video-player-container {
+            width: 100%;
+            height: calc(100% - 60px);
+            background: #000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .video-player-container video {
+            width: 100%;
+            height: 100%;
+            max-height: 100%;
+        }
+
+        .btn-play {
+            background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 0.9em;
+            transition: all 0.3s;
+        }
+
+        .btn-play:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(40, 167, 69, 0.3);
+        }
+
+        .btn-play:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
     </style>
 </head>
 <body>
@@ -645,6 +740,22 @@
                 <button class="btn btn-primary" onclick="closeModal('protect-modal')">キャンセル</button>
                 <button class="btn btn-info" onclick="executeProtect(true)">保護する</button>
                 <button class="btn btn-danger" onclick="executeProtect(false)">保護解除</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 動画再生モーダル -->
+    <div id="video-modal" class="video-modal">
+        <div class="video-modal-content">
+            <div class="video-modal-header">
+                <h3 id="video-title">動画再生</h3>
+                <button class="video-modal-close" onclick="closeVideoPlayer()">&times;</button>
+            </div>
+            <div class="video-player-container">
+                <video id="video-player" controls>
+                    <source id="video-source" src="" type="video/mp4">
+                    お使いのブラウザは動画再生に対応していません。
+                </video>
             </div>
         </div>
     </div>
@@ -862,6 +973,7 @@
                             <th>日時</th>
                             <th>サイズ</th>
                             <th>状態</th>
+                            <th style="width: 80px;">再生</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -897,6 +1009,12 @@
                         <td>
                             ${record.isProtected ? '<span class="protected-badge">保護</span>' : ''}
                             ${record.isEncoding ? '<span class="encoding-badge">エンコード中</span>' : ''}
+                        </td>
+                        <td>
+                            ${record.videoFiles && record.videoFiles.length > 0 ? 
+                                `<button class="btn-play" onclick="playVideo(${record.id}, '${escapeHtml(record.name).replace(/'/g, "\\'")}')">▶ 再生</button>` : 
+                                '<span style="color: #999;">-</span>'
+                            }
                         </td>
                     </tr>
                 `;
@@ -990,6 +1108,38 @@
                 document.getElementById('encode-modal').style.display = 'none';
                 document.getElementById('protect-modal').style.display = 'none';
             }
+        }
+
+        // 動画を再生
+        function playVideo(recordedId, recordedName) {
+            const videoModal = document.getElementById('video-modal');
+            const videoPlayer = document.getElementById('video-player');
+            const videoSource = document.getElementById('video-source');
+            const videoTitle = document.getElementById('video-title');
+
+            // EPGStationの録画ファイルストリーミングURLを設定
+            const streamUrl = `${config.epgstation_url}/api/streams/recorded/${recordedId}/file?mode=0`;
+            
+            videoTitle.textContent = recordedName;
+            videoSource.src = streamUrl;
+            videoPlayer.load();
+            videoModal.style.display = 'block';
+            
+            // 再生開始
+            videoPlayer.play().catch(error => {
+                console.error('動画再生エラー:', error);
+                showMessage('動画の再生に失敗しました: ' + error.message, 'error');
+            });
+        }
+
+        // 動画プレーヤーを閉じる
+        function closeVideoPlayer() {
+            const videoModal = document.getElementById('video-modal');
+            const videoPlayer = document.getElementById('video-player');
+            
+            videoPlayer.pause();
+            videoPlayer.currentTime = 0;
+            videoModal.style.display = 'none';
         }
 
         // エンコードモーダルを開く
