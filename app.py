@@ -509,11 +509,12 @@ def batch_protect_recorded():
 def stream_recorded(recorded_id: int):
     """録画済み番組をストリーミング再生"""
     try:
-        # 録画情報を取得
+        # 録画情報を取得（isHalfWidthパラメータは必須）
         info_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
-        print(f"録画情報取得: {info_url}")
+        params = {'isHalfWidth': False}
+        print(f"録画情報取得: {info_url}?isHalfWidth=false")
         
-        info_response = requests.get(info_url, timeout=10)
+        info_response = requests.get(info_url, params=params, timeout=10)
         
         if info_response.status_code == 404:
             print(f"録画ID {recorded_id} が見つかりません")
