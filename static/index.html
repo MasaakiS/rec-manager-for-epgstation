@@ -97,6 +97,15 @@
             border-color: #667eea;
         }
 
+        .analysis-section {
+            padding: 15px 30px;
+            background: #f8f9fa;
+            border-bottom: 2px solid #e9ecef;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
         .search-box button {
             padding: 12px 30px;
             border-radius: 25px;
@@ -185,6 +194,196 @@
             background: #138496;
             transform: translateY(-2px);
             box-shadow: 0 5px 15px rgba(23, 162, 184, 0.4);
+        }
+
+        .btn-analysis {
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+
+        .btn-analysis:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(245, 87, 108, 0.4);
+        }
+
+        /* モーダルスタイル */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.6);
+            animation: fadeIn 0.3s;
+        }
+
+        .modal-content {
+            background-color: white;
+            margin: 50px auto;
+            padding: 0;
+            border-radius: 15px;
+            width: 90%;
+            max-width: 1000px;
+            max-height: 85vh;
+            overflow: hidden;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            animation: slideIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        @keyframes slideIn {
+            from { transform: translateY(-50px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        .modal-header {
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+            padding: 20px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .modal-header h2 {
+            margin: 0;
+            font-size: 1.5em;
+        }
+
+        .close {
+            color: white;
+            font-size: 28px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+            line-height: 1;
+        }
+
+        .close:hover {
+            transform: scale(1.2);
+        }
+
+        .modal-body {
+            padding: 30px;
+            max-height: calc(85vh - 80px);
+            overflow-y: auto;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .stat-card {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+        }
+
+        .stat-card h3 {
+            font-size: 2em;
+            margin-bottom: 5px;
+        }
+
+        .stat-card p {
+            opacity: 0.9;
+            font-size: 0.9em;
+        }
+
+        .keywords-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 15px;
+        }
+
+        .keyword-item {
+            background: white;
+            border: 2px solid #e9ecef;
+            border-radius: 10px;
+            padding: 15px;
+            transition: all 0.3s;
+            cursor: pointer;
+        }
+
+        .keyword-item:hover {
+            border-color: #667eea;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.2);
+            background: #f8f9fa;
+        }
+
+        .keyword-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .keyword-text {
+            font-weight: 600;
+            color: #495057;
+            font-size: 1.1em;
+        }
+
+        .keyword-count {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 5px 12px;
+            border-radius: 15px;
+            font-weight: 600;
+            font-size: 0.9em;
+        }
+
+        .keyword-bar {
+            height: 8px;
+            background: #e9ecef;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .keyword-bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            transition: width 0.5s ease;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #667eea;
+        }
+
+        .loading::after {
+            content: '';
+            display: inline-block;
+            width: 40px;
+            height: 40px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-left: 10px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
         }
 
         .btn:disabled {
@@ -644,6 +843,14 @@
             </div>
         </div>
 
+        <!-- 分析セクション -->
+        <div class="analysis-section">
+            <button class="btn btn-analysis" onclick="analyzeKeywords()">
+                📊 キーワード分析
+            </button>
+            <span style="color: #6c757d; font-size: 0.9em;">録画タイトルからキーワードを抽出して分析します</span>
+        </div>
+
         <div class="controls">
             <div class="controls-left">
                 <button class="btn btn-danger" id="delete-btn" onclick="confirmDelete()" disabled>
@@ -670,6 +877,14 @@
                 <div class="stat-item">
                     <span>選択数:</span>
                     <span class="stat-value" id="selected-count">0</span>
+                </div>
+                <div class="stat-item">
+                    <span>選択容量:</span>
+                    <span class="stat-value" id="selected-size">0 GB</span>
+                </div>
+                <div class="stat-item">
+                    <span>合計容量:</span>
+                    <span class="stat-value" id="total-size">0 GB</span>
                 </div>
             </div>
         </div>
@@ -756,6 +971,19 @@
                     <source id="video-source" src="" type="video/mp4">
                     お使いのブラウザは動画再生に対応していません。
                 </video>
+            </div>
+        </div>
+    </div>
+
+    <!-- キーワード分析モーダル -->
+    <div id="analysis-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>📊 タイトルキーワード分析</h2>
+                <span class="close" onclick="closeAnalysisModal()">&times;</span>
+            </div>
+            <div class="modal-body" id="analysis-content">
+                <div class="loading">キーワードを分析中...</div>
             </div>
         </div>
     </div>
@@ -855,6 +1083,7 @@
                     console.log('サンプルデータ（1件目）:', recordedData[0]);
                 }
                 document.getElementById('total-count').textContent = data.total || 0;
+                updateTotalSize();
                 selectedIds.clear();
                 updateSelectedCount();
                 applyFiltersAndSort();
@@ -972,6 +1201,7 @@
                             <th>チャンネル</th>
                             <th>日時</th>
                             <th>サイズ</th>
+                            <th>形式</th>
                             <th>状態</th>
                             <th style="width: 80px;">再生</th>
                         </tr>
@@ -1005,6 +1235,9 @@
                         </td>
                         <td>
                             <span class="file-size">${fileSize}</span>
+                        </td>
+                        <td>
+                            <span style="font-size: 0.85em; color: #666;">${record.fileFormat || '-'}</span>
                         </td>
                         <td>
                             ${record.isProtected ? '<span class="protected-badge">保護</span>' : ''}
@@ -1072,6 +1305,27 @@
             document.getElementById('delete-btn').disabled = selectedIds.size === 0;
             document.getElementById('encode-btn').disabled = selectedIds.size === 0;
             document.getElementById('protect-btn').disabled = selectedIds.size === 0;
+            updateSelectedSize();
+        }
+
+        // 選択容量を更新
+        function updateSelectedSize() {
+            let totalBytes = 0;
+            recordedData.forEach(record => {
+                if (selectedIds.has(record.id)) {
+                    totalBytes += getTotalFileSize(record);
+                }
+            });
+            document.getElementById('selected-size').textContent = formatFileSize(totalBytes);
+        }
+
+        // 合計容量を更新
+        function updateTotalSize() {
+            let totalBytes = 0;
+            recordedData.forEach(record => {
+                totalBytes += getTotalFileSize(record);
+            });
+            document.getElementById('total-size').textContent = formatFileSize(totalBytes);
         }
 
         // 削除確認
@@ -1341,17 +1595,106 @@
             return text ? text.replace(/[&<>"']/g, m => map[m]) : '';
         }
 
+        // キーワード分析を実行
+        async function analyzeKeywords() {
+            const modal = document.getElementById('analysis-modal');
+            const content = document.getElementById('analysis-content');
+            
+            // モーダルを表示
+            modal.style.display = 'block';
+            content.innerHTML = '<div class="loading">キーワードを分析中...</div>';
+            
+            try {
+                const response = await fetch('/api/analyze/keywords');
+                const data = await response.json();
+                
+                if (data.status === 'error') {
+                    content.innerHTML = `<p style="color: red;">エラー: ${data.message}</p>`;
+                    return;
+                }
+                
+                // 統計情報の表示
+                let html = `
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <h3>${data.total_records}</h3>
+                            <p>分析対象録画数</p>
+                        </div>
+                        <div class="stat-card">
+                            <h3>${data.total_keywords}</h3>
+                            <p>抽出キーワード総数</p>
+                        </div>
+                        <div class="stat-card">
+                            <h3>${data.unique_keywords}</h3>
+                            <p>ユニークキーワード数</p>
+                        </div>
+                    </div>
+                    <h3 style="margin: 20px 0 15px 0; color: #495057;">📈 キーワードランキング TOP50</h3>
+                    <div class="keywords-grid">
+                `;
+                
+                // 最大カウントを取得（バーの長さ計算用）
+                const maxCount = data.keywords.length > 0 ? data.keywords[0].count : 1;
+                
+                // キーワードを表示
+                data.keywords.forEach((item, index) => {
+                    const percentage = (item.count / maxCount) * 100;
+                    html += `
+                        <div class="keyword-item" onclick="searchByKeyword('${escapeHtml(item.keyword)}')" title="クリックして検索">
+                            <div class="keyword-header">
+                                <span class="keyword-text">${index + 1}. ${escapeHtml(item.keyword)}</span>
+                                <span class="keyword-count">${item.count}回</span>
+                            </div>
+                            <div class="keyword-bar">
+                                <div class="keyword-bar-fill" style="width: ${percentage}%"></div>
+                            </div>
+                        </div>
+                    `;
+                });
+                
+                html += '</div>';
+                content.innerHTML = html;
+                
+            } catch (error) {
+                console.error('分析エラー:', error);
+                content.innerHTML = `<p style="color: red;">分析中にエラーが発生しました: ${error.message}</p>`;
+            }
+        }
+        
+        // 分析モーダルを閉じる
+        function closeAnalysisModal() {
+            const modal = document.getElementById('analysis-modal');
+            modal.style.display = 'none';
+        }
+        
+        // キーワードで検索
+        function searchByKeyword(keyword) {
+            // モーダルを閉じる
+            closeAnalysisModal();
+            
+            // 検索欄にキーワードを設定
+            const searchInput = document.getElementById('search-input');
+            searchInput.value = keyword;
+            
+            // 検索を実行
+            applySearch();
+        }
+
         // モーダルの外側をクリックで閉じる
         window.onclick = function(event) {
             const deleteModal = document.getElementById('delete-modal');
             const encodeModal = document.getElementById('encode-modal');
             const protectModal = document.getElementById('protect-modal');
+            const analysisModal = document.getElementById('analysis-modal');
+            
             if (event.target === deleteModal) {
                 closeModal('delete-modal');
             } else if (event.target === encodeModal) {
                 closeModal('encode-modal');
             } else if (event.target === protectModal) {
                 closeModal('protect-modal');
+            } else if (event.target === analysisModal) {
+                closeAnalysisModal();
             }
         }
     </script>

@@ -108,6 +108,19 @@ def get_recorded_list():
         # レスポンスデータを整形
         recorded_list = []
         for item in data.get('records', []):
+            # ビデオファイルの形式情報を抽出
+            video_files = item.get('videoFiles', [])
+            file_format = ''
+            if video_files and len(video_files) > 0:
+                # 最初のビデオファイルから拡張子を取得
+                file_name = video_files[0].get('name', '')
+                if '.' in file_name:
+                    file_format = file_name.split('.')[-1].upper()  # 拡張子を大文字で
+                # type情報も追加（encoded, ts, etc.）
+                file_type = video_files[0].get('type', '')
+                if file_type:
+                    file_format = f"{file_format} ({file_type})"
+            
             recorded_list.append({
                 'id': item.get('id'),
                 'name': item.get('name', '不明'),
@@ -122,6 +135,7 @@ def get_recorded_list():
                 'duration': item.get('duration'),
                 'fileSize': item.get('fileSize'),
                 'videoFiles': item.get('videoFiles', []),
+                'fileFormat': file_format,  # ファイル形式情報を追加
                 'isEncoding': item.get('isEncoding', False),
                 'isProtected': item.get('isProtected', False)
             })
@@ -527,20 +541,23 @@ def stream_recorded(recorded_id: int):
         recorded_info = info_response.json()
         print(f"録画情報: {recorded_info.get('name', '不明')}")
         
-        # videoFilesから最初のファイルのIDを取得
+        # ビデオファイルの情報を取得
         video_files = recorded_info.get('videoFiles', [])
+        print(f"ビデオファイル数: {len(video_files)}")
+        
         if not video_files:
-            print("ビデオファイルが見つかりません")
+            print("再生可能なビデオファイルが見つかりません")
             return jsonify({
                 'status': 'error',
-                'message': 'この録画にはビデオファイルがありません'
+                'message': '再生可能なビデオファイルが見つかりません'
             }), 404
         
-        video_file_id = video_files[0]['id']
-        video_file_size = video_files[0].get('size', 0)
-        print(f"ビデオファイルID: {video_file_id}, サイズ: {video_file_size}")
+        # 最初のビデオファイルを使用（通常はエンコード済みMP4）
+        video_file = video_files[0]
+        video_file_id = video_file.get('id')
+        print(f"ビデオファイルID: {video_file_id}, タイプ: {video_file.get('type')}, 名前: {video_file.get('name')}")
         
-        # EPGStationのビデオファイルAPIからストリーミング
+        # EPGStationのビデオファイル直接配信APIを使用
         stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
         print(f"ストリーミングURL: {stream_url}")
         
@@ -555,6 +572,14 @@ def stream_recorded(recorded_id: int):
         
         # ストリーミングリクエストを送信
         stream_response = requests.get(stream_url, headers=headers, stream=True, timeout=30)
+        
+        if stream_response.status_code == 404:
+            print("ビデオファイルが見つかりません")
+            return jsonify({
+                'status': 'error',
+                'message': 'ビデオファイルが見つかりません'
+            }), 404
+            
         stream_response.raise_for_status()
         
         print(f"ストリーミング開始: Content-Type={stream_response.headers.get('Content-Type')}, Status={stream_response.status_code}")
@@ -584,7 +609,7 @@ def stream_recorded(recorded_id: int):
         return Response(
             stream_with_context(generate()),
             status=stream_response.status_code,  # 206 Partial Content or 200 OK
-            content_type=stream_response.headers.get('Content-Type', 'video/mp2t'),
+            content_type=stream_response.headers.get('Content-Type', 'video/mp4'),
             headers=response_headers
         )
         
@@ -604,6 +629,110 @@ def stream_recorded(recorded_id: int):
         print(f"予期しないエラー: {str(e)}")
         import traceback
         traceback.print_exc()
+        return jsonify({
+            'status': 'error',
+            'message': f'エラーが発生しました: {str(e)}'
+        }), 500
+
+@app.route('/api/analyze/keywords', methods=['GET'])
+def analyze_keywords():
+    """録画タイトルからキーワードを分析"""
+    try:
+        import re
+        from collections import Counter
+        
+        # すべての録画データを取得（最大1000件）
+        api_url = f"{config['epgstation_url']}/api/recorded"
+        params = {
+            'isHalfWidth': 'false',
+            'offset': 0,
+            'limit': 1000
+        }
+        
+        response = requests.get(api_url, params=params, timeout=30)
+        response.raise_for_status()
+        data = response.json()
+        
+        # タイトルからキーワードを抽出
+        all_keywords = []
+        
+        for item in data.get('records', []):
+            title = item.get('name', '')
+            if not title:
+                continue
+            
+            # 除外する記号やパターン
+            # [字]、[解]、[デ]などの放送フラグを除去
+            title = re.sub(r'\[.*?\]', '', title)
+            # 括弧内の補足情報を除去
+            title = re.sub(r'[（(].*?[）)]', '', title)
+            # 記号を除去
+            title = re.sub(r'[!！?？~～・▽★☆◇◆▼♪♥…]+', ' ', title)
+            
+            # 漢字・カタカナ・ひらがなの連続を抽出（2文字以上）
+            # カタカナのみ
+            katakana_words = re.findall(r'[ァ-ヶー]{2,}', title)
+            # 漢字を含む単語（漢字+ひらがな）
+            kanji_words = re.findall(r'[一-龯][一-龯ぁ-ん]{1,}', title)
+            # 漢字のみの単語
+            kanji_only = re.findall(r'[一-龯]{2,}', title)
+            
+            all_keywords.extend(katakana_words)
+            all_keywords.extend(kanji_words)
+            all_keywords.extend(kanji_only)
+        
+        # 末尾の助詞を除去（「活女子の」→「活女子」）
+        particles = ['の', 'を', 'が', 'に', 'は', 'へ', 'で', 'と', 'や', 'か', 'も', 'ね', 'よ', 'わ']
+        cleaned_keywords = []
+        for kw in all_keywords:
+            # 末尾の助詞を除去
+            for particle in particles:
+                if kw.endswith(particle) and len(kw) > len(particle):
+                    kw = kw[:-len(particle)]
+                    break
+            cleaned_keywords.append(kw)
+        
+        # 除外キーワード（一般的すぎるもの）
+        exclude_keywords = {
+            'スペシャル', 'スーパー', 'プレミアム', 'ファイナル', '最終回', '最終話',
+            '完結', 'シーズン', 'エピソード', 'の', 'を', 'が', 'に', 'は', 'へ',
+            'から', 'まで', 'より', 'として', 'について', 'における', 'による',
+            'ための', 'など', 'という', 'といった', 'テレビ', '放送', '番組',
+            'で', 'と', 'や', 'か', 'も'
+        }
+        
+        # キーワードをフィルタリング
+        filtered_keywords = [kw for kw in cleaned_keywords if kw not in exclude_keywords and len(kw) >= 2]
+        
+        # 頻度をカウント
+        keyword_counter = Counter(filtered_keywords)
+        
+        # 上位50件を取得
+        top_keywords = keyword_counter.most_common(50)
+        
+        # 結果を整形
+        result = [
+            {
+                'keyword': keyword,
+                'count': count
+            }
+            for keyword, count in top_keywords
+        ]
+        
+        return jsonify({
+            'status': 'success',
+            'total_records': len(data.get('records', [])),
+            'total_keywords': len(all_keywords),
+            'unique_keywords': len(keyword_counter),
+            'keywords': result
+        })
+        
+    except requests.exceptions.RequestException as e:
+        return jsonify({
+            'status': 'error',
+            'message': f'EPGStationへの接続エラー: {str(e)}'
+        }), 500
+    except Exception as e:
         return jsonify({
             'status': 'error',
             'message': f'エラーが発生しました: {str(e)}'
