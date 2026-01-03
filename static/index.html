@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>EPGStation 録画データ管理ツール</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mpegts.js@latest"></script>
     <style>
         * {
             margin: 0;
@@ -104,6 +107,30 @@
             display: flex;
             gap: 10px;
             align-items: center;
+        }
+
+        .dict-section {
+            padding: 15px 30px;
+            background: white;
+            border-bottom: 2px solid #e9ecef;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .dict-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .dict-count {
+            background: #28a745;
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: 600;
         }
 
         .search-box button {
@@ -310,6 +337,28 @@
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
             gap: 15px;
+        }
+
+        .sort-btn {
+            background: white;
+            border: 2px solid #dee2e6;
+            color: #495057;
+            padding: 8px 15px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.9em;
+            transition: all 0.3s;
+        }
+
+        .sort-btn:hover {
+            border-color: #667eea;
+            color: #667eea;
+        }
+
+        .sort-btn-active {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
         }
 
         .keyword-item {
@@ -769,6 +818,272 @@
             background: rgba(255, 255, 255, 0.1);
         }
 
+        /* TSファイル再生オプションモーダル */
+        .ts-options-modal {
+            display: none;
+            position: fixed;
+            z-index: 2000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.6);
+            animation: fadeIn 0.3s;
+        }
+
+        .ts-options-content {
+            background: white;
+            margin: 10% auto;
+            padding: 0;
+            border-radius: 15px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            animation: slideIn 0.3s;
+        }
+
+        .ts-options-header {
+            background: linear-gradient(135deg, #ff6b6b 0%, #ee5a24 100%);
+            color: white;
+            padding: 20px 25px;
+            border-radius: 15px 15px 0 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .ts-options-header h3 {
+            margin: 0;
+            font-size: 1.3em;
+        }
+
+        .ts-options-close {
+            background: transparent;
+            border: none;
+            color: white;
+            font-size: 1.8em;
+            cursor: pointer;
+            padding: 0;
+            line-height: 1;
+        }
+
+        .ts-options-body {
+            padding: 25px;
+        }
+
+        .ts-options-body p {
+            color: #666;
+            margin-bottom: 20px;
+            line-height: 1.6;
+        }
+
+        .ts-option-btn {
+            display: block;
+            width: 100%;
+            padding: 15px 20px;
+            margin-bottom: 12px;
+            border: none;
+            border-radius: 10px;
+            font-size: 1em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-align: left;
+        }
+
+        .ts-option-btn i {
+            margin-right: 10px;
+        }
+
+        .ts-option-vlc {
+            background: linear-gradient(135deg, #ff9500 0%, #ff5e3a 100%);
+            color: white;
+        }
+
+        .ts-option-vlc:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(255, 149, 0, 0.4);
+        }
+
+        .ts-option-download {
+            background: linear-gradient(135deg, #34c759 0%, #30d158 100%);
+            color: white;
+        }
+
+        .ts-option-download:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(52, 199, 89, 0.4);
+        }
+
+        .ts-option-epgstation {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .ts-option-epgstation:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .ts-option-copy {
+            background: #f1f1f1;
+            color: #333;
+        }
+
+        .ts-option-copy:hover {
+            background: #e0e0e0;
+            transform: translateY(-2px);
+        }
+
+        /* 辞書管理モーダル */
+        .dict-modal {
+            display: none;
+            position: fixed;
+            z-index: 2000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            overflow: auto;
+            background-color: rgba(0, 0, 0, 0.6);
+        }
+
+        .dict-modal-content {
+            background-color: #fefefe;
+            margin: 5% auto;
+            padding: 0;
+            border: none;
+            width: 90%;
+            max-width: 700px;
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            animation: slideDown 0.3s ease-out;
+        }
+
+        .dict-modal-header {
+            background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+            color: white;
+            padding: 25px 30px;
+            border-radius: 15px 15px 0 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .dict-modal-header h2 {
+            margin: 0;
+            font-size: 1.8em;
+        }
+
+        .dict-modal-body {
+            padding: 30px;
+            max-height: 60vh;
+            overflow-y: auto;
+        }
+
+        .dict-form {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+        }
+
+        .dict-form-group {
+            margin-bottom: 15px;
+        }
+
+        .dict-form-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 600;
+            color: #495057;
+        }
+
+        .dict-form-group input {
+            width: 100%;
+            padding: 10px 15px;
+            border: 2px solid #dee2e6;
+            border-radius: 5px;
+            font-size: 1em;
+        }
+
+        .dict-form-group input:focus {
+            outline: none;
+            border-color: #28a745;
+        }
+
+        .dict-list {
+            margin-top: 20px;
+        }
+
+        .dict-item {
+            background: white;
+            padding: 15px;
+            border: 2px solid #dee2e6;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.3s;
+        }
+
+        .dict-item:hover {
+            border-color: #28a745;
+            box-shadow: 0 2px 8px rgba(40, 167, 69, 0.2);
+        }
+
+        .dict-item-info {
+            flex: 1;
+        }
+
+        .dict-item-name {
+            font-size: 1.1em;
+            font-weight: 600;
+            color: #212529;
+            margin-bottom: 5px;
+        }
+
+        .dict-item-desc {
+            font-size: 0.9em;
+            color: #6c757d;
+        }
+
+        .dict-item-delete {
+            background: #dc3545;
+            color: white;
+            border: none;
+            padding: 8px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+
+        .dict-item-delete:hover {
+            background: #c82333;
+            transform: scale(1.05);
+        }
+
+        .dict-empty {
+            text-align: center;
+            padding: 40px;
+            color: #6c757d;
+            font-size: 1.1em;
+        }
+
+        .ts-url-box {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            padding: 10px 15px;
+            margin-top: 15px;
+            font-family: monospace;
+            font-size: 0.85em;
+            word-break: break-all;
+            color: #495057;
+        }
+
         .video-player-container {
             width: 100%;
             height: calc(100% - 60px);
@@ -823,6 +1138,14 @@
             </div>
         </div>
 
+        <div class="dict-section">
+            <div class="dict-info">
+                <span style="font-weight: 600; color: #495057;">📖 ユーザー辞書:</span>
+                <span class="dict-count" id="dict-count">0件</span>
+            </div>
+            <button class="btn btn-success" onclick="openDictModal()">📝 辞書を管理</button>
+        </div>
+
         <div class="search-section">
             <div class="search-box">
                 <input type="text" id="search-input" placeholder="🔍 番組名で検索..." onkeyup="handleSearch(event)">
@@ -845,10 +1168,10 @@
 
         <!-- 分析セクション -->
         <div class="analysis-section">
-            <button class="btn btn-analysis" onclick="analyzeKeywords()">
-                📊 キーワード分析
+            <button class="btn btn-analysis" onclick="openAnalysisWindow()">
+                📊 番組名分析
             </button>
-            <span style="color: #6c757d; font-size: 0.9em;">録画タイトルからキーワードを抽出して分析します</span>
+            <span style="color: #6c757d; font-size: 0.9em;">録画タイトルから番組名を抽出して一覧化します</span>
         </div>
 
         <div class="controls">
@@ -975,728 +1298,67 @@
         </div>
     </div>
 
-    <!-- キーワード分析モーダル -->
-    <div id="analysis-modal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2>📊 タイトルキーワード分析</h2>
-                <span class="close" onclick="closeAnalysisModal()">&times;</span>
+    <!-- TSファイル再生オプションモーダル -->
+    <div id="ts-options-modal" class="ts-options-modal">
+        <div class="ts-options-content">
+            <div class="ts-options-header">
+                <h2>📺 TSファイル再生オプション</h2>
+                <button class="ts-options-close" onclick="closeTsOptionsModal()">&times;</button>
             </div>
-            <div class="modal-body" id="analysis-content">
-                <div class="loading">キーワードを分析中...</div>
+            <div class="ts-options-body">
+                <div class="ts-warning">
+                    ⚠️ TSファイル（MPEG-2）はブラウザで直接再生できません。以下のいずれかの方法で再生してください。
+                </div>
+                <button class="ts-option-btn ts-option-vlc" onclick="openInVlc()">
+                    🎬 VLCで再生（推奨）
+                </button>
+                <button class="ts-option-btn ts-option-download" onclick="downloadTsFile()">
+                    📥 ファイルをダウンロード
+                </button>
+                <button class="ts-option-btn ts-option-epgstation" onclick="openInEpgstation()">
+                    🔧 EPGStationでエンコード
+                </button>
+                <button class="ts-option-btn ts-option-copy" onclick="copyTsUrl()">
+                    📋 URLをコピー
+                </button>
+                <div id="ts-url-display" class="ts-url-box" style="display:none;"></div>
             </div>
         </div>
     </div>
 
-    <script>
-        let recordedData = [];
-        let filteredData = [];
-        let selectedIds = new Set();
-        let config = {};
-        let currentSort = 'date-desc';
-        let searchQuery = '';
-        let encodeOptions = [];
-
-        // 初期化
-        document.addEventListener('DOMContentLoaded', async () => {
-            await loadConfig();
-            await loadEncodeOptions();
-            await loadRecorded();
-        });
-
-        // 設定を読み込む
-        async function loadConfig() {
-            try {
-                const response = await fetch('/api/config');
-                const data = await response.json();
-                config = data;
-                document.getElementById('epgstation-url').value = config.epgstation_url || '';
-            } catch (error) {
-                console.error('設定の読み込みエラー:', error);
-            }
-        }
-
-        // エンコードオプションを読み込む
-        async function loadEncodeOptions() {
-            try {
-                const response = await fetch('/api/encode/options');
-                const data = await response.json();
-                if (data.status === 'ok') {
-                    encodeOptions = data.options || [];
-                    updateEncodeSelect();
-                }
-            } catch (error) {
-                console.error('エンコードオプションの読み込みエラー:', error);
-            }
-        }
-
-        // エンコードセレクトボックスを更新
-        function updateEncodeSelect() {
-            const select = document.getElementById('encode-mode-select');
-            if (encodeOptions.length === 0) {
-                select.innerHTML = '<option value="">エンコード設定が見つかりません</option>';
-            } else {
-                select.innerHTML = encodeOptions.map(opt => 
-                    `<option value="${escapeHtml(opt.name || opt.mode || opt)}">${escapeHtml(opt.name || opt.mode || opt)}</option>`
-                ).join('');
-            }
-        }
-
-        // 設定を更新
-        async function updateConfig() {
-            const url = document.getElementById('epgstation-url').value;
-            try {
-                const response = await fetch('/api/config', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ epgstation_url: url })
-                });
-                const data = await response.json();
-                if (data.status === 'ok') {
-                    showMessage('設定を保存しました', 'success');
-                    config = data.config;
-                    await loadRecorded();
-                }
-            } catch (error) {
-                showMessage('設定の保存に失敗しました: ' + error.message, 'error');
-            }
-        }
-
-        // 録画データを読み込む
-        async function loadRecorded() {
-            const content = document.getElementById('content');
-            content.innerHTML = '<div class="loading"><div class="spinner"></div><div>読み込み中...</div></div>';
-
-            try {
-                const response = await fetch('/api/recorded?limit=1000');
-                const data = await response.json();
-
-                if (data.status === 'error') {
-                    throw new Error(data.message);
-                }
-
-                recordedData = data.records || [];
-                console.log('録画データ取得完了。件数:', recordedData.length);
-                if (recordedData.length > 0) {
-                    console.log('サンプルデータ（1件目）:', recordedData[0]);
-                }
-                document.getElementById('total-count').textContent = data.total || 0;
-                updateTotalSize();
-                selectedIds.clear();
-                updateSelectedCount();
-                applyFiltersAndSort();
-
-            } catch (error) {
-                content.innerHTML = `
-                    <div class="error">
-                        <strong>エラー:</strong> ${error.message}<br>
-                        EPGStationのURLが正しいか、サービスが起動しているか確認してください。
+    <!-- 辞書管理モーダル -->
+    <div id="dict-modal" class="dict-modal">
+        <div class="dict-modal-content">
+            <div class="dict-modal-header">
+                <h2>📖 ユーザー辞書管理</h2>
+                <button class="video-modal-close" onclick="closeDictModal()">&times;</button>
+            </div>
+            <div class="dict-modal-body">
+                <div class="dict-form">
+                    <h3 style="margin-bottom: 15px; color: #212529;">新しいエントリを追加</h3>
+                    <div class="dict-form-group">
+                        <label for="dict-program-name">番組名 *</label>
+                        <input type="text" id="dict-program-name" placeholder="例: サザエさん" required>
                     </div>
-                `;
-            }
-        }
-
-        // 検索を適用
-        function applySearch() {
-            searchQuery = document.getElementById('search-input').value.trim();
-            applyFiltersAndSort();
-        }
-
-        // 検索をクリア
-        function clearSearch() {
-            document.getElementById('search-input').value = '';
-            searchQuery = '';
-            applyFiltersAndSort();
-        }
-
-        // Enterキーで検索
-        function handleSearch(event) {
-            if (event.key === 'Enter') {
-                applySearch();
-            }
-        }
-
-        // ソートを適用
-        function applySort() {
-            currentSort = document.getElementById('sort-select').value;
-            applyFiltersAndSort();
-        }
-
-        // フィルタとソートを適用
-        function applyFiltersAndSort() {
-            // 検索フィルタ
-            if (searchQuery) {
-                filteredData = recordedData.filter(record => {
-                    const name = (record.name || '').toLowerCase();
-                    const query = searchQuery.toLowerCase();
-                    return name.includes(query);
-                });
-            } else {
-                filteredData = [...recordedData];
-            }
-
-            // ソート
-            filteredData.sort((a, b) => {
-                switch (currentSort) {
-                    case 'date-desc':
-                        return (b.startAt || 0) - (a.startAt || 0);
-                    case 'date-asc':
-                        return (a.startAt || 0) - (b.startAt || 0);
-                    case 'name-asc':
-                        return (a.name || '').localeCompare(b.name || '', 'ja');
-                    case 'name-desc':
-                        return (b.name || '').localeCompare(a.name || '', 'ja');
-                    case 'size-desc':
-                        return getTotalFileSize(b) - getTotalFileSize(a);
-                    case 'size-asc':
-                        return getTotalFileSize(a) - getTotalFileSize(b);
-                    case 'channel-asc':
-                        return (a.channelName || '').localeCompare(b.channelName || '', 'ja');
-                    default:
-                        return 0;
-                }
-            });
-
-            document.getElementById('display-count').textContent = filteredData.length;
-            renderTable();
-        }
-
-        // 録画の総ファイルサイズを取得
-        function getTotalFileSize(record) {
-            if (record.fileSize) return record.fileSize;
-            if (record.videoFiles && record.videoFiles.length > 0) {
-                return record.videoFiles.reduce((total, file) => total + (file.size || 0), 0);
-            }
-            return 0;
-        }
-
-        // テーブルをレンダリング
-        function renderTable() {
-            const content = document.getElementById('content');
-
-            if (filteredData.length === 0) {
-                const message = searchQuery 
-                    ? `「${searchQuery}」に一致する録画データが見つかりませんでした`
-                    : '録画データがありません';
-                content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">📭</div>
-                        <h2>${message}</h2>
-                        <p>EPGStationに録画データが存在しないか、接続に問題がある可能性があります。</p>
+                    <div class="dict-form-group">
+                        <label for="dict-description">説明（オプション）</label>
+                        <input type="text" id="dict-description" placeholder="例: 日曜夕方のアニメ">
                     </div>
-                `;
-                return;
-            }
-
-            let html = `
-                <table class="recorded-table">
-                    <thead>
-                        <tr>
-                            <th class="checkbox-col">
-                                <input type="checkbox" id="select-all-checkbox" onchange="toggleSelectAll(this)">
-                            </th>
-                            <th>番組名</th>
-                            <th>チャンネル</th>
-                            <th>日時</th>
-                            <th>サイズ</th>
-                            <th>形式</th>
-                            <th>状態</th>
-                            <th style="width: 80px;">再生</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-            `;
-
-            filteredData.forEach(record => {
-                const startDate = new Date(record.startAt);
-                const fileSize = formatFileSize(getTotalFileSize(record));
-                const isChecked = selectedIds.has(record.id) ? 'checked' : '';
-                const rowClass = selectedIds.has(record.id) ? 'selected' : '';
-
-                html += `
-                    <tr class="${rowClass}">
-                        <td class="checkbox-col">
-                            <input type="checkbox" ${isChecked} 
-                                   onchange="toggleSelect(${record.id}, this.checked)"
-                                   ${record.isEncoding ? 'disabled' : ''}>
-                        </td>
-                        <td>
-                            <div class="program-name">${escapeHtml(record.name)}</div>
-                            ${record.description ? `<div class="program-info">${escapeHtml(record.description.substring(0, 100))}${record.description.length > 100 ? '...' : ''}</div>` : ''}
-                        </td>
-                        <td>
-                            <span class="channel-badge">${escapeHtml(record.channelName)}</span>
-                        </td>
-                        <td>
-                            <div>${startDate.toLocaleDateString('ja-JP')}</div>
-                            <div class="program-info">${startDate.toLocaleTimeString('ja-JP')}</div>
-                        </td>
-                        <td>
-                            <span class="file-size">${fileSize}</span>
-                        </td>
-                        <td>
-                            <span style="font-size: 0.85em; color: #666;">${record.fileFormat || '-'}</span>
-                        </td>
-                        <td>
-                            ${record.isProtected ? '<span class="protected-badge">保護</span>' : ''}
-                            ${record.isEncoding ? '<span class="encoding-badge">エンコード中</span>' : ''}
-                        </td>
-                        <td>
-                            ${record.videoFiles && record.videoFiles.length > 0 ? 
-                                `<button class="btn-play" onclick="playVideo(${record.id}, '${escapeHtml(record.name).replace(/'/g, "\\'")}')">▶ 再生</button>` : 
-                                '<span style="color: #999;">-</span>'
-                            }
-                        </td>
-                    </tr>
-                `;
-            });
-
-            html += `
-                    </tbody>
-                </table>
-            `;
-
-            content.innerHTML = html;
-        }
-
-        // 選択切り替え
-        function toggleSelect(id, checked) {
-            if (checked) {
-                selectedIds.add(id);
-            } else {
-                selectedIds.delete(id);
-            }
-            updateSelectedCount();
-            applyFiltersAndSort();
-        }
-
-        // 全選択切り替え
-        function toggleSelectAll(checkbox) {
-            if (checkbox.checked) {
-                selectAll();
-            } else {
-                deselectAll();
-            }
-        }
-
-        // すべて選択
-        function selectAll() {
-            filteredData.forEach(record => {
-                if (!record.isEncoding) {
-                    selectedIds.add(record.id);
-                }
-            });
-            updateSelectedCount();
-            applyFiltersAndSort();
-        }
-
-        // 選択解除
-        function deselectAll() {
-            selectedIds.clear();
-            updateSelectedCount();
-            applyFiltersAndSort();
-        }
-
-        // 選択数を更新
-        function updateSelectedCount() {
-            document.getElementById('selected-count').textContent = selectedIds.size;
-            document.getElementById('delete-btn').disabled = selectedIds.size === 0;
-            document.getElementById('encode-btn').disabled = selectedIds.size === 0;
-            document.getElementById('protect-btn').disabled = selectedIds.size === 0;
-            updateSelectedSize();
-        }
-
-        // 選択容量を更新
-        function updateSelectedSize() {
-            let totalBytes = 0;
-            recordedData.forEach(record => {
-                if (selectedIds.has(record.id)) {
-                    totalBytes += getTotalFileSize(record);
-                }
-            });
-            document.getElementById('selected-size').textContent = formatFileSize(totalBytes);
-        }
-
-        // 合計容量を更新
-        function updateTotalSize() {
-            let totalBytes = 0;
-            recordedData.forEach(record => {
-                totalBytes += getTotalFileSize(record);
-            });
-            document.getElementById('total-size').textContent = formatFileSize(totalBytes);
-        }
-
-        // 削除確認
-        function confirmDelete() {
-            if (selectedIds.size === 0) return;
-
-            // 保護されている録画をチェック
-            const protectedRecords = filteredData.filter(record => 
-                selectedIds.has(record.id) && record.isProtected
-            );
-
-            let message = `${selectedIds.size}件の録画データを削除しますか?`;
-            
-            if (protectedRecords.length > 0) {
-                message = `選択した${selectedIds.size}件のうち、${protectedRecords.length}件が保護されています。\n\n保護されている録画は削除されません。先に保護を解除してください。\n\n残りの${selectedIds.size - protectedRecords.length}件を削除しますか?`;
-                
-                if (selectedIds.size === protectedRecords.length) {
-                    showMessage('選択した録画はすべて保護されています。削除するには先に保護を解除してください。', 'error');
-                    return;
-                }
-            }
-
-            document.getElementById('delete-message').innerHTML = message.replace(/\n/g, '<br>');
-            document.getElementById('delete-modal').style.display = 'block';
-        }
-
-        // モーダルを閉じる
-        function closeModal(modalId) {
-            if (modalId) {
-                document.getElementById(modalId).style.display = 'none';
-            } else {
-                // 後方互換性のため
-                document.getElementById('delete-modal').style.display = 'none';
-                document.getElementById('encode-modal').style.display = 'none';
-                document.getElementById('protect-modal').style.display = 'none';
-            }
-        }
-
-        // 動画を再生
-        function playVideo(recordedId, recordedName) {
-            const videoModal = document.getElementById('video-modal');
-            const videoPlayer = document.getElementById('video-player');
-            const videoSource = document.getElementById('video-source');
-            const videoTitle = document.getElementById('video-title');
-
-            // Flaskのストリーミングプロキシを使用
-            const streamUrl = `/api/recorded/${recordedId}/stream`;
-            
-            videoTitle.textContent = recordedName;
-            videoSource.src = streamUrl;
-            videoPlayer.load();
-            videoModal.style.display = 'block';
-            
-            // 再生開始
-            videoPlayer.play().catch(error => {
-                console.error('動画再生エラー:', error);
-                showMessage('動画の再生に失敗しました: ' + error.message, 'error');
-            });
-        }
-
-        // 動画プレーヤーを閉じる
-        function closeVideoPlayer() {
-            const videoModal = document.getElementById('video-modal');
-            const videoPlayer = document.getElementById('video-player');
-            
-            videoPlayer.pause();
-            videoPlayer.currentTime = 0;
-            videoModal.style.display = 'none';
-        }
-
-        // エンコードモーダルを開く
-        function openEncodeModal() {
-            if (selectedIds.size === 0) return;
-
-            document.getElementById('encode-message').textContent = 
-                `${selectedIds.size}件の録画データをエンコードします`;
-            document.getElementById('encode-modal').style.display = 'block';
-        }
-
-        // 保護モーダルを開く
-        function openProtectModal() {
-            if (selectedIds.size === 0) return;
-
-            document.getElementById('protect-message').textContent = 
-                `${selectedIds.size}件の録画データの保護設定を変更します`;
-            document.getElementById('protect-modal').style.display = 'block';
-        }
-
-        // 削除を実行
-        async function executeDelete() {
-            closeModal('delete-modal');
-
-            const content = document.getElementById('content');
-            content.innerHTML = '<div class="loading"><div class="spinner"></div><div>削除中...</div></div>';
-
-            try {
-                const response = await fetch('/api/recorded/batch-delete', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ ids: Array.from(selectedIds) })
-                });
-
-                const data = await response.json();
-
-                if (data.status === 'ok') {
-                    let messages = [];
-                    
-                    if (data.success_count > 0) {
-                        messages.push(`${data.success_count}件の録画を削除しました。`);
-                    }
-                    
-                    if (data.protected_count > 0) {
-                        const protectedNames = data.protected_ids.map(p => p.name).join('、');
-                        messages.push(`${data.protected_count}件の録画は保護されているため削除されませんでした: ${protectedNames}`);
-                    }
-                    
-                    if (data.error_count > 0) {
-                        messages.push(`${data.error_count}件の削除に失敗しました。`);
-                    }
-                    
-                    if (data.success_count > 0) {
-                        showMessage(messages[0], 'success');
-                    }
-                    
-                    if (data.protected_count > 0 || data.error_count > 0) {
-                        messages.slice(1).forEach(msg => showMessage(msg, 'error'));
-                    }
-                    
-                    await loadRecorded();
-                } else {
-                    throw new Error(data.message);
-                }
-
-            } catch (error) {
-                showMessage('削除に失敗しました: ' + error.message, 'error');
-                await loadRecorded();
-            }
-        }
-
-        // エンコードを実行
-        async function executeEncode() {
-            const encodeMode = document.getElementById('encode-mode-select').value;
-            const isOutputOriginalDir = document.getElementById('encode-output-original-dir').checked;
-            const removeOriginal = document.getElementById('encode-remove-original').checked;
-
-            if (!encodeMode) {
-                showMessage('エンコードモードを選択してください', 'error');
-                return;
-            }
-
-            closeModal('encode-modal');
-
-            const content = document.getElementById('content');
-            content.innerHTML = '<div class="loading"><div class="spinner"></div><div>エンコード開始中...</div></div>';
-
-            try {
-                const response = await fetch('/api/recorded/batch-encode', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ 
-                        ids: Array.from(selectedIds),
-                        mode: encodeMode,
-                        isOutputTheOriginalDirectory: isOutputOriginalDir,
-                        removeOriginal: removeOriginal
-                    })
-                });
-
-                const data = await response.json();
-
-                if (data.status === 'ok') {
-                    showMessage(`${data.success_count}件の録画のエンコードを開始しました。`, 'success');
-                    if (data.error_count > 0) {
-                        showMessage(`${data.error_count}件のエンコード開始に失敗しました。`, 'error');
-                    }
-                    await loadRecorded();
-                } else {
-                    throw new Error(data.message);
-                }
-
-            } catch (error) {
-                showMessage('エンコード開始に失敗しました: ' + error.message, 'error');
-                await loadRecorded();
-            }
-        }
-
-        // 保護を実行
-        async function executeProtect(isProtected) {
-            closeModal('protect-modal');
-
-            const content = document.getElementById('content');
-            const action = isProtected ? '保護設定' : '保護解除';
-            content.innerHTML = `<div class="loading"><div class="spinner"></div><div>${action}中...</div></div>`;
-
-            try {
-                const response = await fetch('/api/recorded/batch-protect', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ 
-                        ids: Array.from(selectedIds),
-                        isProtected: isProtected
-                    })
-                });
-
-                const data = await response.json();
-                console.log('保護設定レスポンス:', data);
-
-                if (data.status === 'ok') {
-                    showMessage(`${data.success_count}件の録画を${data.action}しました。`, 'success');
-                    if (data.error_count > 0) {
-                        showMessage(`${data.error_count}件の${data.action}に失敗しました。`, 'error');
-                    }
-                    
-                    // データを再読み込み
-                    selectedIds.clear();
-                    await loadRecorded();
-                } else {
-                    throw new Error(data.message);
-                }
-
-            } catch (error) {
-                showMessage(`${action}に失敗しました: ` + error.message, 'error');
-                await loadRecorded();
-            }
-        }
-
-        // メッセージを表示
-        function showMessage(message, type) {
-            const content = document.getElementById('content');
-            const messageDiv = document.createElement('div');
-            messageDiv.className = type;
-            messageDiv.textContent = message;
-            content.insertBefore(messageDiv, content.firstChild);
-
-            setTimeout(() => {
-                messageDiv.remove();
-            }, 5000);
-        }
-
-        // ファイルサイズをフォーマット
-        function formatFileSize(bytes) {
-            if (!bytes) return '不明';
-            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-            let size = bytes;
-            let unitIndex = 0;
-            while (size >= 1024 && unitIndex < units.length - 1) {
-                size /= 1024;
-                unitIndex++;
-            }
-            return `${size.toFixed(2)} ${units[unitIndex]}`;
-        }
-
-        // HTMLエスケープ
-        function escapeHtml(text) {
-            const map = {
-                '&': '&amp;',
-                '<': '&lt;',
-                '>': '&gt;',
-                '"': '&quot;',
-                "'": '&#039;'
-            };
-            return text ? text.replace(/[&<>"']/g, m => map[m]) : '';
-        }
-
-        // キーワード分析を実行
-        async function analyzeKeywords() {
-            const modal = document.getElementById('analysis-modal');
-            const content = document.getElementById('analysis-content');
-            
-            // モーダルを表示
-            modal.style.display = 'block';
-            content.innerHTML = '<div class="loading">キーワードを分析中...</div>';
-            
-            try {
-                const response = await fetch('/api/analyze/keywords');
-                const data = await response.json();
-                
-                if (data.status === 'error') {
-                    content.innerHTML = `<p style="color: red;">エラー: ${data.message}</p>`;
-                    return;
-                }
-                
-                // 統計情報の表示
-                let html = `
-                    <div class="stats-grid">
-                        <div class="stat-card">
-                            <h3>${data.total_records}</h3>
-                            <p>分析対象録画数</p>
-                        </div>
-                        <div class="stat-card">
-                            <h3>${data.total_keywords}</h3>
-                            <p>抽出キーワード総数</p>
-                        </div>
-                        <div class="stat-card">
-                            <h3>${data.unique_keywords}</h3>
-                            <p>ユニークキーワード数</p>
-                        </div>
+                    <button class="btn btn-success" onclick="addDictEntry()" style="width: 100%;">
+                        ➕ 辞書に追加
+                    </button>
+                </div>
+                <div class="dict-list">
+                    <h3 style="margin-bottom: 15px; color: #212529;">登録済みエントリ</h3>
+                    <div id="dict-entries">
+                        <div class="dict-empty">読み込み中...</div>
                     </div>
-                    <h3 style="margin: 20px 0 15px 0; color: #495057;">📈 キーワードランキング TOP50</h3>
-                    <div class="keywords-grid">
-                `;
-                
-                // 最大カウントを取得（バーの長さ計算用）
-                const maxCount = data.keywords.length > 0 ? data.keywords[0].count : 1;
-                
-                // キーワードを表示
-                data.keywords.forEach((item, index) => {
-                    const percentage = (item.count / maxCount) * 100;
-                    html += `
-                        <div class="keyword-item" onclick="searchByKeyword('${escapeHtml(item.keyword)}')" title="クリックして検索">
-                            <div class="keyword-header">
-                                <span class="keyword-text">${index + 1}. ${escapeHtml(item.keyword)}</span>
-                                <span class="keyword-count">${item.count}回</span>
-                            </div>
-                            <div class="keyword-bar">
-                                <div class="keyword-bar-fill" style="width: ${percentage}%"></div>
-                            </div>
-                        </div>
-                    `;
-                });
-                
-                html += '</div>';
-                content.innerHTML = html;
-                
-            } catch (error) {
-                console.error('分析エラー:', error);
-                content.innerHTML = `<p style="color: red;">分析中にエラーが発生しました: ${error.message}</p>`;
-            }
-        }
-        
-        // 分析モーダルを閉じる
-        function closeAnalysisModal() {
-            const modal = document.getElementById('analysis-modal');
-            modal.style.display = 'none';
-        }
-        
-        // キーワードで検索
-        function searchByKeyword(keyword) {
-            // モーダルを閉じる
-            closeAnalysisModal();
-            
-            // 検索欄にキーワードを設定
-            const searchInput = document.getElementById('search-input');
-            searchInput.value = keyword;
-            
-            // 検索を実行
-            applySearch();
-        }
+                </div>
+            </div>
+        </div>
+    </div>
 
-        // モーダルの外側をクリックで閉じる
-        window.onclick = function(event) {
-            const deleteModal = document.getElementById('delete-modal');
-            const encodeModal = document.getElementById('encode-modal');
-            const protectModal = document.getElementById('protect-modal');
-            const analysisModal = document.getElementById('analysis-modal');
-            
-            if (event.target === deleteModal) {
-                closeModal('delete-modal');
-            } else if (event.target === encodeModal) {
-                closeModal('encode-modal');
-            } else if (event.target === protectModal) {
-                closeModal('protect-modal');
-            } else if (event.target === analysisModal) {
-                closeAnalysisModal();
-            }
-        }
-    </script>
-</body>
+    <script src="js/common.js"></script>
+    <script src="js/main.js"></script>
+    </body>
 </html>

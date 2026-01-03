@@ -9,7 +9,10 @@ from flask_cors import CORS
 import requests
 import json
 import os
-from typing import List, Dict, Any
+import yaml
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+from janome.tokenizer import Tokenizer
 
 app = Flask(__name__)
 CORS(app)
@@ -17,15 +20,73 @@ CORS(app)
 # 設定ファイルの読み込み
 CONFIG_FILE = 'config.json'
 
+def find_epgstation_config() -> Optional[str]:
+    """EPGStation config.ymlを探す（典型的な場所）"""
+    possible_paths = [
+        '/app/config/config.yml',  # docker-mirakurun-epgstation標準
+        '../config/config.yml',
+        './config/config.yml',
+        '~/docker-mirakurun-epgstation/config/config.yml',
+    ]
+    for path_str in possible_paths:
+        path = Path(path_str).expanduser()
+        if path.exists():
+            return str(path)
+    return None
+
+def load_epgstation_config(config_path: str) -> Optional[Dict[str, Any]]:
+    """EPGStation config.ymlを読み込む"""
+    try:
+        with open(config_path, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f)
+    except Exception as e:
+        print(f"EPGStation config.yml読み込みエラー: {e}")
+        return None
+
+def detect_epgstation_url(epg_config: Dict[str, Any]) -> str:
+    """EPGStation設定からURLを構築"""
+    port = epg_config.get('port', 8888)
+    # ホスト名は通常localhostだが、環境変数や設定で変わる可能性がある
+    # docker環境では通常サービス名を使う
+    return f"http://localhost:{port}"
+
 def load_config() -> Dict[str, Any]:
-    """設定ファイルを読み込む"""
+    """設定ファイルを読み込む（EPGStation config.ymlも考慮）"""
+    # デフォルト設定
+    default_config = {
+        'epgstation_url': 'http://localhost:8888',
+        'api_version': 'v2',
+        'epgstation_config_path': '',
+        'auto_detect_epgstation': True
+    }
+    
+    # config.jsonを読み込み
+    user_config = {}
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {
-        'epgstation_url': 'http://localhost:8888',
-        'api_version': 'v2'
-    }
+            user_config = json.load(f)
+            default_config.update(user_config)
+    
+    # EPGStation config.ymlから自動検出
+    if default_config.get('auto_detect_epgstation', True):
+        epg_config_path = default_config.get('epgstation_config_path', '')
+        
+        # パスが指定されていない場合は自動検出
+        if not epg_config_path:
+            epg_config_path = find_epgstation_config()
+        
+        # EPGStation設定を読み込んでURLを更新
+        if epg_config_path:
+            epg_config = load_epgstation_config(epg_config_path)
+            if epg_config:
+                detected_url = detect_epgstation_url(epg_config)
+                print(f"EPGStation config.ymlから検出: {detected_url}")
+                # ユーザーがconfig.jsonでepgstation_urlを明示的に設定している場合は
+                # そちらを優先、未設定なら自動検出結果を使用
+                if 'epgstation_url' not in user_config or not user_config.get('epgstation_url'):
+                    default_config['epgstation_url'] = detected_url
+    
+    return default_config
 
 def save_config(config: Dict[str, Any]) -> None:
     """設定ファイルを保存する"""
@@ -38,6 +99,21 @@ config = load_config()
 def index():
     """メインページを表示"""
     return send_from_directory('static', 'index.html')
+
+@app.route('/favicon.svg')
+def favicon():
+    """Faviconを提供"""
+    return send_from_directory('static', 'favicon.svg', mimetype='image/svg+xml')
+
+@app.route('/js/<path:filename>')
+def serve_js(filename):
+    """JavaScriptファイルを提供"""
+    return send_from_directory('static/js', filename, mimetype='application/javascript')
+
+@app.route('/analysis.html')
+def analysis():
+    """分析ウィンドウページを提供"""
+    return send_from_directory('static', 'analysis.html')
 
 @app.route('/api/config', methods=['GET'])
 def get_config():
@@ -161,9 +237,9 @@ def get_recorded_list():
 def delete_recorded(recorded_id: int):
     """録画済み番組を削除"""
     try:
-        # 保護状態を確認
+        # 保護状態を確認（isHalfWidthパラメータが必須）
         check_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
-        check_response = requests.get(check_url, timeout=10)
+        check_response = requests.get(check_url, params={'isHalfWidth': False}, timeout=10)
         check_response.raise_for_status()
         
         recorded_info = check_response.json()
@@ -202,6 +278,9 @@ def batch_delete_recorded():
         data = request.json
         ids = data.get('ids', [])
         
+        print(f"[DELETE] 削除リクエスト受信: {len(ids)}件")
+        print(f"[DELETE] 削除対象ID: {ids}")
+        
         if not ids:
             return jsonify({
                 'status': 'error',
@@ -216,13 +295,17 @@ def batch_delete_recorded():
         
         for recorded_id in ids:
             try:
-                # 保護状態を確認
+                # 保護状態を確認（isHalfWidthパラメータが必須）
                 check_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
-                check_response = requests.get(check_url, timeout=10)
+                print(f"[DELETE] ID {recorded_id} の保護状態を確認: {check_url}?isHalfWidth=false")
+                check_response = requests.get(check_url, params={'isHalfWidth': False}, timeout=10)
                 check_response.raise_for_status()
                 
                 recorded_info = check_response.json()
-                if recorded_info.get('isProtected', False):
+                is_protected = recorded_info.get('isProtected', False)
+                print(f"[DELETE] ID {recorded_id}: 保護状態={is_protected}, タイトル={recorded_info.get('name', '不明')[:50]}")
+                
+                if is_protected:
                     results.append({
                         'id': recorded_id,
                         'status': 'protected',
@@ -233,23 +316,30 @@ def batch_delete_recorded():
                         'id': recorded_id,
                         'name': recorded_info.get('name', '不明')
                     })
+                    print(f"[DELETE] ID {recorded_id} はスキップ（保護中）")
                     continue
                 
+                # 削除実行
                 api_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
+                print(f"[DELETE] ID {recorded_id} を削除: DELETE {api_url}")
                 response = requests.delete(api_url, timeout=10)
                 response.raise_for_status()
+                print(f"[DELETE] ID {recorded_id} 削除成功: ステータスコード={response.status_code}")
                 results.append({
                     'id': recorded_id,
                     'status': 'success'
                 })
                 success_count += 1
             except Exception as e:
+                print(f"[DELETE] ID {recorded_id} 削除エラー: {str(e)}")
                 results.append({
                     'id': recorded_id,
                     'status': 'error',
                     'message': str(e)
                 })
                 error_count += 1
+        
+        print(f"[DELETE] 削除完了: 成功={success_count}, エラー={error_count}, 保護={protected_count}")
         
         return jsonify({
             'status': 'ok',
@@ -523,6 +613,7 @@ def batch_protect_recorded():
 def stream_recorded(recorded_id: int):
     """録画済み番組をストリーミング再生"""
     try:
+        info_only = request.args.get('format') == 'json'
         # 録画情報を取得（isHalfWidthパラメータは必須）
         info_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
         params = {'isHalfWidth': False}
@@ -552,13 +643,66 @@ def stream_recorded(recorded_id: int):
                 'message': '再生可能なビデオファイルが見つかりません'
             }), 404
         
-        # 最初のビデオファイルを使用（通常はエンコード済みMP4）
-        video_file = video_files[0]
+        # エンコード済みファイルを優先し、なければTSを使用
+        encoded_files = [f for f in video_files if f.get('type') == 'encoded' and f.get('size', 0) > 0]
+        ts_files = [f for f in video_files if f.get('type') == 'ts' or f.get('filename', '').lower().endswith('.ts')]
+
+        if encoded_files:
+            video_file = encoded_files[0]
+            print(f"[DEBUG] エンコード済みファイルを使用: ID {video_file.get('id')}")
+        elif ts_files:
+            video_file = ts_files[0]
+            print(f"[DEBUG] TSファイルを使用: ID {video_file.get('id')}")
+        else:
+            # 形式不明のファイルのみ
+            video_file = video_files[0]
+            print(f"[DEBUG] 既知でないタイプのファイルを使用: ID {video_file.get('id')}")
+
         video_file_id = video_file.get('id')
-        print(f"ビデオファイルID: {video_file_id}, タイプ: {video_file.get('type')}, 名前: {video_file.get('name')}")
+        video_file_type = video_file.get('type')
+        video_file_name = video_file.get('name', '')
+        print(f"ビデオファイルID: {video_file_id}, タイプ: {video_file_type}, 名前: {video_file_name}")
         
-        # EPGStationのビデオファイル直接配信APIを使用
-        stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
+        # TSファイルの場合、mpegts.jsで再生するための情報を返す
+        if video_file_type == 'ts' or video_file.get('filename', '').lower().endswith('.ts'):
+            print(f"[DEBUG] TSファイル検出: mpegts.js で再生")
+            # エンコード済みファイル（MP4など）があるか確認
+            encoded_files = [f for f in video_files if f.get('type') == 'encoded']
+            print(f"[DEBUG] エンコード済みファイル数: {len(encoded_files)}")
+            if encoded_files and False:  # エンコード済みファイルがあっても、TSファイルで再生を試みる
+                # エンコード済みファイルが存在する場合、それを使用
+                encoded_file = encoded_files[0]
+                encoded_file_id = encoded_file.get('id')
+                print(f"[DEBUG] エンコード済みファイルを使用: ID {encoded_file_id}")
+                stream_url = f"{config['epgstation_url']}/api/videos/{encoded_file_id}"
+            else:
+                # TSファイルを mpegts.js で再生（Flaskプロキシ経由）
+                # mpegts.jsのWeb WorkerはベースURLを持たないため、絶対URLが必要
+                # request.host_url を使用して完全なURLを構築
+                # request.host_url は http://host:port/ の形式（末尾にスラッシュあり）
+                proxy_url = f"{request.host_url.rstrip('/')}/api/proxy/videos/{video_file_id}"
+                print(f"[DEBUG] TSファイルをmpegts.jsで再生（プロキシ経由）: {proxy_url}")
+                print(f"[DEBUG] JSONレスポンスを返す: status=mpegts, url={proxy_url}")
+                return jsonify({
+                    'status': 'mpegts',
+                    'url': proxy_url,
+                    'type': 'video/mp2t'
+                })
+        else:
+            # MP4などのエンコード済みファイルはEPGStationのビデオファイル直接配信APIを使用
+            stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
+
+            # 再生情報のみ要求された場合はJSONを返す
+            if info_only:
+                playback_url = f"{request.host_url.rstrip('/')}/api/recorded/{recorded_id}/stream"
+                print(f"[DEBUG] エンコード済みファイルの再生情報を返却: {playback_url}")
+                return jsonify({
+                    'status': 'encoded',
+                    'url': playback_url,
+                    'type': 'video/mp4'
+                })
+        
+        print(f"[DEBUG] ストリーミングURL: {stream_url}")
         print(f"ストリーミングURL: {stream_url}")
         
         # Rangeリクエストのヘッダーを取得
@@ -634,12 +778,363 @@ def stream_recorded(recorded_id: int):
             'message': f'エラーが発生しました: {str(e)}'
         }), 500
 
+@app.route('/api/proxy/videos/<int:video_file_id>')
+def proxy_video(video_file_id: int):
+    """EPGStationのビデオファイルをプロキシする（CORS回避のため）"""
+    try:
+        # EPGStationのビデオAPIにリクエストを転送
+        video_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
+        print(f"[PROXY] ビデオプロキシ開始: {video_url}")
+        
+        # Rangeリクエストのヘッダーを取得
+        range_header = request.headers.get('Range')
+        headers = {}
+        
+        if range_header:
+            headers['Range'] = range_header
+            print(f"[PROXY] Range リクエスト: {range_header}")
+        
+        # EPGStationにリクエストを送信
+        video_response = requests.get(video_url, headers=headers, stream=True, timeout=30)
+        video_response.raise_for_status()
+        
+        # レスポンスヘッダーを設定
+        response_headers = {
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'no-cache'
+        }
+        
+        # Content-Typeを転送
+        if video_response.headers.get('Content-Type'):
+            content_type = video_response.headers.get('Content-Type')
+        else:
+            content_type = 'video/mp2t'  # デフォルトはTSファイル
+        
+        # Content-Lengthを転送
+        if video_response.headers.get('Content-Length'):
+            response_headers['Content-Length'] = video_response.headers.get('Content-Length')
+        
+        # Content-Rangeを転送（Rangeリクエストの場合）
+        if video_response.headers.get('Content-Range'):
+            response_headers['Content-Range'] = video_response.headers.get('Content-Range')
+        
+        # ストリーミングレスポンスを生成
+        def generate():
+            try:
+                for chunk in video_response.iter_content(chunk_size=65536):  # 64KB chunks
+                    if chunk:
+                        yield chunk
+            except Exception as e:
+                print(f"[PROXY] ストリーミングエラー: {str(e)}")
+        
+        print(f"[PROXY] レスポンス開始: Status={video_response.status_code}, Content-Type={content_type}")
+        
+        return Response(
+            stream_with_context(generate()),
+            status=video_response.status_code,
+            content_type=content_type,
+            headers=response_headers
+        )
+        
+    except requests.exceptions.HTTPError as e:
+        print(f"[PROXY] HTTPエラー: {e.response.status_code if hasattr(e, 'response') else 'unknown'}")
+        return jsonify({
+            'status': 'error',
+            'message': f'プロキシエラー: {e.response.status_code if hasattr(e, 'response') else str(e)}'
+        }), e.response.status_code if hasattr(e, 'response') else 500
+    except requests.exceptions.RequestException as e:
+        print(f"[PROXY] リクエストエラー: {str(e)}")
+        return jsonify({
+            'status': 'error',
+            'message': f'EPGStationへの接続エラー: {str(e)}'
+        }), 500
+    except Exception as e:
+        print(f"[PROXY] 予期しないエラー: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({
+            'status': 'error',
+            'message': f'プロキシエラー: {str(e)}'
+        }), 500
+
+def load_user_dictionary():
+    """ユーザー辞書から番組名を読み込む"""
+    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
+    program_names = []
+    
+    if os.path.exists(user_dict_path):
+        try:
+            with open(user_dict_path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#'):
+                        parts = line.split(',')
+                        if len(parts) >= 2:
+                            # CSVの最初のカラムが番組名
+                            program_name = parts[0].strip()
+                            program_names.append(program_name)
+        except Exception as e:
+            print(f"ユーザー辞書読み込みエラー: {e}")
+    
+    return program_names
+
+@app.route('/api/user_dict', methods=['GET'])
+def get_user_dictionary():
+    """ユーザー辞書の全エントリを取得"""
+    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
+    entries = []
+    
+    if os.path.exists(user_dict_path):
+        try:
+            with open(user_dict_path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#'):
+                        parts = line.split(',')
+                        if len(parts) >= 2:
+                            entries.append({
+                                'program_name': parts[0].strip(),
+                                'description': parts[1].strip() if len(parts) > 1 else ''
+                            })
+        except Exception as e:
+            return jsonify({'status': 'error', 'message': str(e)}), 500
+    
+    return jsonify({'status': 'ok', 'entries': entries})
+
+@app.route('/api/user_dict', methods=['POST'])
+def add_user_dictionary_entry():
+    """ユーザー辞書にエントリを追加"""
+    data = request.json
+    program_name = data.get('program_name', '').strip()
+    description = data.get('description', '').strip()
+    
+    if not program_name:
+        return jsonify({'status': 'error', 'message': '番組名が空です'}), 400
+    
+    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
+    
+    # 重複チェック
+    existing = []
+    if os.path.exists(user_dict_path):
+        try:
+            with open(user_dict_path, 'r', encoding='utf-8') as f:
+                existing = [line.strip() for line in f if line.strip() and not line.startswith('#')]
+        except Exception as e:
+            return jsonify({'status': 'error', 'message': str(e)}), 500
+    
+    # 既存エントリをチェック
+    for line in existing:
+        parts = line.split(',')
+        if len(parts) >= 1 and parts[0].strip() == program_name:
+            return jsonify({'status': 'error', 'message': '既に登録されています'}), 400
+    
+    # 追加
+    try:
+        with open(user_dict_path, 'a', encoding='utf-8') as f:
+            f.write(f"{program_name},{description}\n")
+        return jsonify({'status': 'ok', 'message': '辞書に追加しました'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+@app.route('/api/user_dict', methods=['DELETE'])
+def delete_user_dictionary_entry():
+    """ユーザー辞書からエントリを削除"""
+    data = request.json
+    program_name = data.get('program_name', '').strip()
+    
+    if not program_name:
+        return jsonify({'status': 'error', 'message': '番組名が空です'}), 400
+    
+    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
+    
+    if not os.path.exists(user_dict_path):
+        return jsonify({'status': 'error', 'message': '辞書ファイルが存在しません'}), 404
+    
+    # ファイルを読み込み、該当エントリ以外を保持
+    try:
+        lines = []
+        found = False
+        with open(user_dict_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                stripped = line.strip()
+                if stripped and not stripped.startswith('#'):
+                    parts = stripped.split(',')
+                    if len(parts) >= 1 and parts[0].strip() == program_name:
+                        found = True
+                        continue
+                lines.append(line)
+        
+        if not found:
+            return jsonify({'status': 'error', 'message': 'エントリが見つかりません'}), 404
+        
+        # ファイルに書き戻し
+        with open(user_dict_path, 'w', encoding='utf-8') as f:
+            f.writelines(lines)
+        
+        return jsonify({'status': 'ok', 'message': '辞書から削除しました'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+def find_program_name_in_dict(title: str, dict_names: list) -> str:
+    """タイトルからユーザー辞書の番組名を検索"""
+    # 完全一致を優先
+    for name in dict_names:
+        if name == title or name in title:
+            return name
+    
+    # 部分一致（短い順にチェックして、長い番組名を優先）
+    sorted_names = sorted(dict_names, key=len, reverse=True)
+    for name in sorted_names:
+        if name in title:
+            return name
+    
+    return None
+
+def simple_clean_title(title: str) -> str:
+    """タイトルの基本的なクリーニング（最小限の処理）"""
+    import re
+    
+    # 放送フラグを除去
+    title = re.sub(r'\[.*?\]', '', title)
+    # 前後の空白を除去
+    title = title.strip().strip('　')
+    
+    return title
+
+def calculate_similarity(str1: str, str2: str) -> float:
+    """2つの文字列の類似度を計算（0.0～1.0）"""
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, str1, str2).ratio()
+
+def group_by_similarity(titles: list, threshold: float = 0.8) -> dict:
+    """類似度に基づいてタイトルをグループ化"""
+    groups = {}
+    processed = set()
+    
+    for i, title1 in enumerate(titles):
+        if title1 in processed:
+            continue
+        
+        # このタイトルを代表とする新しいグループを作成
+        group_key = title1
+        groups[group_key] = [title1]
+        processed.add(title1)
+        
+        # 他のタイトルと比較
+        for j, title2 in enumerate(titles):
+            if i != j and title2 not in processed:
+                similarity = calculate_similarity(title1, title2)
+                if similarity >= threshold:
+                    groups[group_key].append(title2)
+                    processed.add(title2)
+    
+    return groups
+
+def extract_program_name(title: str) -> str:
+    """録画タイトルから番組名本体を抽出"""
+    import re
+    
+    # 元のタイトルを保存
+    original = title
+    
+    # 1. 放送フラグを除去: [字], [解], [デ], [SS], [二], [多], [新], [終] など
+    title = re.sub(r'\[.*?\]', '', title)
+    
+    # 2. 特定のパターンを除去
+    # エピソード番号と続くサブタイトル: 第〇話「...」, 第〇回「...」, 〇話「...」, score〇「...」, （〇）...
+    title = re.sub(r'[　\s]*第[0-9０-９]+話[　\s]*[「『].*?[」』]', '', title)
+    title = re.sub(r'[　\s]*第[0-9０-９]+回[　\s]*[「『].*?[」』]', '', title)
+    title = re.sub(r'[　\s]*[0-9０-９]+話[　\s]*[「『].*?[」』]', '', title)
+    title = re.sub(r'[　\s]*[Ss]core[　\s]*[0-9０-９]+[　\s]*[「『].*?[」』]', '', title)
+    # 括弧付きエピソード番号とその後: （７）ラトビア... → 削除
+    title = re.sub(r'[　\s]*[（(][0-9０-９]+[）)][　\s]*.*$', '', title)
+    
+    # エピソード番号のみの場合: 第〇話, 第〇回, 〇話, #〇, score〇
+    title = re.sub(r'[　\s]*第[0-9０-９]+話[　\s]*', '', title)
+    title = re.sub(r'[　\s]*第[0-9０-９]+回[　\s]*', '', title)
+    title = re.sub(r'[　\s]*[0-9０-９]+話[　\s]*', '', title)
+    title = re.sub(r'[　\s]*[#＃][0-9０-９]+[　\s]*', '', title)
+    title = re.sub(r'[　\s]*[Ss]core[　\s]*[0-9０-９]+[　\s]*', '', title)
+    title = re.sub(r'[　\s]*\([0-9０-９]+\)[　\s]*', '', title)
+    
+    # Episode表記: Episode 〇, Episode〇
+    title = re.sub(r'[　\s]*[Ee]pisode[　\s]*[0-9０-９]+[　\s]*[-\-－][　\s]*[a-zA-Z]+[　\s]*[-\-－][　\s]*', '', title)
+    title = re.sub(r'[　\s]*[Ee]pisode[　\s]*[0-9０-９]+[　\s]*', '', title)
+    
+    # 3. 最終回・特殊回の表記を除去
+    title = re.sub(r'[　\s]*最終回[　\s]*', '', title)
+    title = re.sub(r'[　\s]*最終話[　\s]*', '', title)
+    title = re.sub(r'[　\s]*終[　\s]*', '', title)
+    title = re.sub(r'[　\s]*新[　\s]*', '', title)
+    
+    # 4. シーズン情報を除去: Season〇, シーズン〇
+    title = re.sub(r'[　\s]*[Ss]eason[　\s]*[0-9０-９]+[　\s]*', '', title)
+    title = re.sub(r'[　\s]*シーズン[　\s]*[0-9０-９]+[　\s]*', '', title)
+    
+    # 5. 括弧内の補足情報を除去（ただし番組名の一部でない場合）
+    # 【...】は基本的に除去
+    title = re.sub(r'[　\s]*【[^】]*】[　\s]*', '', title)
+    # (再), (終), (新) などの放送情報
+    title = re.sub(r'[　\s]*[（(][再終新][）)][　\s]*', '', title)
+    
+    # 6. サブタイトル区切り記号とその後の内容を除去
+    # ▽, ▼などのサブタイトル記号とその後を除去
+    title = re.sub(r'[　\s]*[▽▼][　\s]*.*$', '', title)
+    # 「～」で始まるサブタイトルを除去
+    title = re.sub(r'[　\s]*～.*$', '', title)
+    # スラッシュで区切られたサブタイトル: ／サブタイトル
+    title = re.sub(r'[　\s]*[／/][　\s]*.*$', '', title)
+    # 全角数字の後にスペースなしで続くひらがなカタカナを除去（例: ５ソロ気球）
+    title = re.sub(r'([０-９])[ぁ-んァ-ヶー]+.*$', r'\1', title)
+    # 鍵括弧内のサブタイトル（番組名の最後にある場合）
+    title = re.sub(r'[　\s]*[「『][^」』]*[」』][　\s]*$', '', title)
+    # 番組名後の「...」形式のサブタイトル（「　「」で始まる、またはスペースなしで「が続く）
+    title = re.sub(r'[　\s]+[「『].*$', '', title)
+    title = re.sub(r'[」』][「『].*$', lambda m: m.group(0)[0], title)  # 」「... → 」
+    # 複数の連続した感嘆符や疑問符の後の補足説明を除去
+    title = re.sub(r'[！!？?]{2,}.*$', '', title)
+    # 「？」」や「！」」の後の説明文を除去（5文字以上続く場合）
+    title = re.sub(r'([」』])[　\s]*[^　\s]{5,}$', r'\1', title)
+    
+    # 7. よくある補足表現を除去
+    title = re.sub(r'[　\s]*スペシャル[　\s]*', '', title)
+    title = re.sub(r'[　\s]*ＳＰ[　\s]*', '', title)
+    title = re.sub(r'[　\s]*SP[　\s]*', '', title)
+    
+    # 7. 前後の空白と特殊記号を除去
+    title = title.strip()
+    title = title.strip('　')
+    # 末尾の特殊記号を除去（◆、★、☆など）
+    title = re.sub(r'[◆★☆◇◎●○■□▲△▼▽※]+[　\s]*$', '', title)
+    # 末尾の感嘆符・疑問符の後のサブタイトルを除去
+    title = re.sub(r'[！!][　\s]*[^　\s]{5,}$', '!', title)
+    title = re.sub(r'[？?][　\s]*[^　\s]{5,}$', '?', title)
+    # 末尾に鍵括弧が閉じていない場合、そこから後を除去
+    if '「' in title and '」' not in title[title.rfind('「'):]:
+        title = title[:title.rfind('「')]
+    if '『' in title and '』' not in title[title.rfind('『'):]:
+        title = title[:title.rfind('『')]
+    
+    # 再度前後の空白を除去
+    title = title.strip()
+    title = title.strip('　')
+    
+    # 8. 空文字列になった場合は元のタイトルを返す
+    if not title:
+        return original.strip()
+    
+    return title
+
 @app.route('/api/analyze/keywords', methods=['GET'])
 def analyze_keywords():
-    """録画タイトルからキーワードを分析"""
+    """録画タイトルから番組名を抽出して分析（ユーザー辞書+類似度）"""
     try:
         import re
-        from collections import Counter
+        from collections import Counter, defaultdict
+        
+        # 1. ユーザー辞書を読み込む
+        dict_program_names = load_user_dictionary()
+        print(f"[INFO] ユーザー辞書から {len(dict_program_names)} 件の番組名を読み込みました")
         
         # すべての録画データを取得（最大1000件）
         api_url = f"{config['epgstation_url']}/api/recorded"
@@ -653,78 +1148,111 @@ def analyze_keywords():
         response.raise_for_status()
         data = response.json()
         
-        # タイトルからキーワードを抽出
-        all_keywords = []
+        records = data.get('records', [])
         
-        for item in data.get('records', []):
-            title = item.get('name', '')
-            if not title:
+        if not records:
+            return jsonify({
+                'status': 'success',
+                'total_records': 0,
+                'unique_programs': 0,
+                'programs': [],
+                'dict_matched': 0,
+                'similarity_matched': 0
+            })
+        
+        # 3. 各録画に番組名を割り当て
+        program_assignments = {}  # {program_name: [record1, record2, ...]}
+        unmatched_titles = []     # ユーザー辞書にマッチしなかったタイトル
+        
+        for item in records:
+            original_title = item.get('name', '')
+            if not original_title:
                 continue
             
-            # 除外する記号やパターン
-            # [字]、[解]、[デ]などの放送フラグを除去
-            title = re.sub(r'\[.*?\]', '', title)
-            # 括弧内の補足情報を除去
-            title = re.sub(r'[（(].*?[）)]', '', title)
-            # 記号を除去
-            title = re.sub(r'[!！?？~～・▽★☆◇◆▼♪♥…]+', ' ', title)
+            cleaned_title = simple_clean_title(original_title)
             
-            # 漢字・カタカナ・ひらがなの連続を抽出（2文字以上）
-            # カタカナのみ
-            katakana_words = re.findall(r'[ァ-ヶー]{2,}', title)
-            # 漢字を含む単語（漢字+ひらがな）
-            kanji_words = re.findall(r'[一-龯][一-龯ぁ-ん]{1,}', title)
-            # 漢字のみの単語
-            kanji_only = re.findall(r'[一-龯]{2,}', title)
+            # 3-1. ユーザー辞書でマッチングを試みる
+            matched_name = find_program_name_in_dict(cleaned_title, dict_program_names)
             
-            all_keywords.extend(katakana_words)
-            all_keywords.extend(kanji_words)
-            all_keywords.extend(kanji_only)
+            if matched_name:
+                # ユーザー辞書にマッチした
+                if matched_name not in program_assignments:
+                    program_assignments[matched_name] = []
+                program_assignments[matched_name].append({
+                    'id': item.get('id'),
+                    'original_title': original_title,
+                    'startAt': item.get('startAt'),
+                    'matched_by': 'user_dict'
+                })
+            else:
+                # マッチしなかった → 類似度グループ化の対象
+                unmatched_titles.append({
+                    'cleaned': cleaned_title,
+                    'record': {
+                        'id': item.get('id'),
+                        'original_title': original_title,
+                        'startAt': item.get('startAt'),
+                        'matched_by': 'similarity'
+                    }
+                })
         
-        # 末尾の助詞を除去（「活女子の」→「活女子」）
-        particles = ['の', 'を', 'が', 'に', 'は', 'へ', 'で', 'と', 'や', 'か', 'も', 'ね', 'よ', 'わ']
-        cleaned_keywords = []
-        for kw in all_keywords:
-            # 末尾の助詞を除去
-            for particle in particles:
-                if kw.endswith(particle) and len(kw) > len(particle):
-                    kw = kw[:-len(particle)]
-                    break
-            cleaned_keywords.append(kw)
+        # 4. マッチしなかったタイトルを類似度でグループ化
+        if unmatched_titles:
+            # クリーンなタイトルのリストを作成
+            cleaned_title_list = [item['cleaned'] for item in unmatched_titles]
+            
+            # 類似度でグループ化（閾値0.8）
+            similarity_groups = group_by_similarity(cleaned_title_list, threshold=0.8)
+            
+            # グループごとに処理
+            for group_key, similar_titles in similarity_groups.items():
+                # このグループの代表番組名として、group_keyを使用
+                program_name = group_key
+                
+                # このグループに属する録画を追加
+                for unmatched_item in unmatched_titles:
+                    if unmatched_item['cleaned'] in similar_titles:
+                        if program_name not in program_assignments:
+                            program_assignments[program_name] = []
+                        program_assignments[program_name].append(unmatched_item['record'])
         
-        # 除外キーワード（一般的すぎるもの）
-        exclude_keywords = {
-            'スペシャル', 'スーパー', 'プレミアム', 'ファイナル', '最終回', '最終話',
-            '完結', 'シーズン', 'エピソード', 'の', 'を', 'が', 'に', 'は', 'へ',
-            'から', 'まで', 'より', 'として', 'について', 'における', 'による',
-            'ための', 'など', 'という', 'といった', 'テレビ', '放送', '番組',
-            'で', 'と', 'や', 'か', 'も'
-        }
+        # 5. 結果を整形
+        result = []
+        for program_name, records_list in program_assignments.items():
+            # マッチング方法を確認
+            match_method = records_list[0]['matched_by'] if records_list else 'unknown'
+            
+            # 最新5件を取得
+            sample_records = sorted(records_list, key=lambda x: x['startAt'], reverse=True)[:5]
+            sample_records_formatted = [
+                {
+                    'id': rec['id'],
+                    'original_title': rec['original_title']
+                }
+                for rec in sample_records
+            ]
+            
+            result.append({
+                'program_name': program_name,
+                'count': len(records_list),
+                'match_method': match_method,
+                'sample_records': sample_records_formatted
+            })
         
-        # キーワードをフィルタリング
-        filtered_keywords = [kw for kw in cleaned_keywords if kw not in exclude_keywords and len(kw) >= 2]
+        # カウント順にソート
+        result.sort(key=lambda x: x['count'], reverse=True)
         
-        # 頻度をカウント
-        keyword_counter = Counter(filtered_keywords)
-        
-        # 上位50件を取得
-        top_keywords = keyword_counter.most_common(50)
-        
-        # 結果を整形
-        result = [
-            {
-                'keyword': keyword,
-                'count': count
-            }
-            for keyword, count in top_keywords
-        ]
+        # 統計情報を計算
+        dict_matched_count = sum(1 for p in result if p['match_method'] == 'user_dict')
+        similarity_matched_count = sum(1 for p in result if p['match_method'] == 'similarity')
         
         return jsonify({
             'status': 'success',
-            'total_records': len(data.get('records', [])),
-            'total_keywords': len(all_keywords),
-            'unique_keywords': len(keyword_counter),
-            'keywords': result
+            'total_records': len(records),
+            'unique_programs': len(result),
+            'programs': result,
+            'dict_matched': dict_matched_count,
+            'similarity_matched': similarity_matched_count
         })
         
     except requests.exceptions.RequestException as e:
