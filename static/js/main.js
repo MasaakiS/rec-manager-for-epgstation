@@ -172,6 +172,29 @@ function getTotalFileSize(record) {
     return 0;
 }
 
+// 時間をフォーマット（ミリ秒をHH:mm形式に）
+function formatDuration(record) {
+    let ms;
+    
+    // durationフィールドがあれば使用、なければstartAtとendAtから計算
+    if (record.duration && record.duration > 0) {
+        ms = record.duration;
+    } else if (record.startAt && record.endAt) {
+        ms = record.endAt - record.startAt;
+    } else {
+        return '-';
+    }
+    
+    if (ms <= 0) return '-';
+    const totalSeconds = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    if (hours > 0) {
+        return `${hours}:${String(minutes).padStart(2, '0')}h`;
+    }
+    return `${minutes}m`;
+}
+
 // =========================================
 // 検索とフィルタリング
 // =========================================
@@ -297,6 +320,7 @@ function renderTable() {
                     <th>番組名</th>
                     <th>チャンネル</th>
                     <th>日時</th>
+                    <th>時間</th>
                     <th>サイズ</th>
                     <th>形式</th>
                     <th>状態</th>
@@ -309,6 +333,7 @@ function renderTable() {
     filteredData.forEach(record => {
         const startDate = new Date(record.startAt);
         const fileSize = formatFileSize(getTotalFileSize(record));
+        const duration = formatDuration(record);
         const isChecked = selectedIds.has(record.id) ? 'checked' : '';
         const rowClass = selectedIds.has(record.id) ? 'selected' : '';
 
@@ -329,6 +354,9 @@ function renderTable() {
                     <td>
                         <div>${startDate.toLocaleDateString('ja-JP')}</div>
                         <div class="program-info">${startDate.toLocaleTimeString('ja-JP')}</div>
+                    </td>
+                    <td>
+                        <span style="font-weight: 600; color: #667eea;">${duration}</span>
                     </td>
                     <td>
                         <span class="file-size">${fileSize}</span>
