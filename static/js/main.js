@@ -205,15 +205,29 @@ function applySort() {
 // 文字列を正規化（全角・半角を統一）
 function normalizeString(str) {
     if (!str) return '';
-    // 全角英数字を半角に変換
-    let normalized = str.replace(/[Ａ-Ｚａ-ｚ０-９]/g, function(s) {
-        return String.fromCharCode(s.charCodeAt(0) - 0xFEE0);
-    });
-    // 全角スペースを半角スペースに変換
+
+    // NFKCで全角英数を半角化し、表記ゆれを減らす
+    let normalized = str.normalize('NFKC');
+
+    // 放送フラグ [字][デ][新][終] などを除去（スペースも残さない）
+    normalized = normalized.replace(/\[[^\]]*\]/g, '');
+
+    // 全角句読点や記号をASCIIに寄せる
+    const punctMap = {
+        '，': ',', '．': '.', '、': ',', '・': ' ',
+        '：': ':', '；': ';', '！': '!', '？': '?',
+        '（': '(', '）': ')', '［': '[', '］': ']', '【': '[', '】': ']',
+        '「': '"', '」': '"', '『': '"', '』': '"',
+        '－': '-', 'ー': '-', '―': '-', '〜': '~',
+        '／': '/', '＼': '\\'
+    };
+    normalized = normalized.replace(/[，．、・：；！？“”"''（）［］【】「」『』－ー―〜／＼]/g, (ch) => punctMap[ch] || ch);
+
+    // 全角スペース→半角、連続空白を1つに圧縮
     normalized = normalized.replace(/　/g, ' ');
-    // 複数の空白を単一の空白に統一
     normalized = normalized.replace(/\s+/g, ' ');
-    return normalized.toLowerCase().trim();
+
+    return normalized.trim().toLowerCase();
 }
 
 // フィルタとソートを適用
