@@ -529,10 +529,10 @@ def protect_recorded(recorded_id: int):
 def unprotect_recorded(recorded_id: int):
     """録画済み番組の保護を解除する"""
     try:
-        api_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}/protect"
+        api_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}/unprotect"
         
         print(f"保護解除リクエスト: URL={api_url}")
-        response = requests.delete(api_url, timeout=10)
+        response = requests.put(api_url, timeout=10)
         print(f"保護解除レスポンス: status={response.status_code}, body={response.text}")
         response.raise_for_status()
         
@@ -574,12 +574,11 @@ def batch_protect_recorded():
         
         for recorded_id in ids:
             try:
-                api_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}/protect"
-                if is_protected:
-                    response = requests.put(api_url, timeout=10)
-                else:
-                    response = requests.delete(api_url, timeout=10)
-                print(f"一括保護 ID={recorded_id}: status={response.status_code}, body={response.text}")
+                # isProtected フラグに基づいて正しいエンドポイントを使い分ける
+                endpoint = 'protect' if is_protected else 'unprotect'
+                api_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}/{endpoint}"
+                response = requests.put(api_url, timeout=10)
+                print(f"一括{endpoint} ID={recorded_id}: status={response.status_code}, body={response.text}")
                 response.raise_for_status()
                 results.append({
                     'id': recorded_id,
@@ -663,31 +662,18 @@ def stream_recorded(recorded_id: int):
         video_file_name = video_file.get('name', '')
         print(f"ビデオファイルID: {video_file_id}, タイプ: {video_file_type}, 名前: {video_file_name}")
         
-        # TSファイルの場合、mpegts.jsで再生するための情報を返す
+        # TSファイルの場合、EPGStationのmp4ストリーミングをプロキシ経由で再生（HLSの代替）
         if video_file_type == 'ts' or video_file.get('filename', '').lower().endswith('.ts'):
-            print(f"[DEBUG] TSファイル検出: mpegts.js で再生")
-            # エンコード済みファイル（MP4など）があるか確認
-            encoded_files = [f for f in video_files if f.get('type') == 'encoded']
-            print(f"[DEBUG] エンコード済みファイル数: {len(encoded_files)}")
-            if encoded_files and False:  # エンコード済みファイルがあっても、TSファイルで再生を試みる
-                # エンコード済みファイルが存在する場合、それを使用
-                encoded_file = encoded_files[0]
-                encoded_file_id = encoded_file.get('id')
-                print(f"[DEBUG] エンコード済みファイルを使用: ID {encoded_file_id}")
-                stream_url = f"{config['epgstation_url']}/api/videos/{encoded_file_id}"
-            else:
-                # TSファイルを mpegts.js で再生（Flaskプロキシ経由）
-                # mpegts.jsのWeb WorkerはベースURLを持たないため、絶対URLが必要
-                # request.host_url を使用して完全なURLを構築
-                # request.host_url は http://host:port/ の形式（末尾にスラッシュあり）
-                proxy_url = f"{request.host_url.rstrip('/')}/api/proxy/videos/{video_file_id}"
-                print(f"[DEBUG] TSファイルをmpegts.jsで再生（プロキシ経由）: {proxy_url}")
-                print(f"[DEBUG] JSONレスポンスを返す: status=mpegts, url={proxy_url}")
-                return jsonify({
-                    'status': 'mpegts',
-                    'url': proxy_url,
-                    'type': 'video/mp2t'
-                })
+            print(f"[DEBUG] TSファイル検出: mp4ストリーミングで再生（プロキシ経由）")
+            # EPGStation の /streams/recorded/{id}/mp4 をプロキシし、CORS を解決する
+            proxy_mp4_url = f"{request.host_url.rstrip('/')}/api/proxy/streams/recorded/{video_file_id}/mp4?ss=0&mode=1"
+            print(f"[DEBUG] MP4 ストリーミングURL（プロキシ）: {proxy_mp4_url}")
+            
+            return jsonify({
+                'status': 'encoded',
+                'url': proxy_mp4_url,
+                'type': 'video/mp4'
+            })
         else:
             # MP4などのエンコード済みファイルはEPGStationのビデオファイル直接配信APIを使用
             stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
@@ -801,7 +787,10 @@ def proxy_video(video_file_id: int):
         # レスポンスヘッダーを設定
         response_headers = {
             'Accept-Ranges': 'bytes',
-            'Cache-Control': 'no-cache'
+            'Cache-Control': 'no-cache',
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Range'
         }
         
         # Content-Typeを転送
@@ -856,6 +845,261 @@ def proxy_video(video_file_id: int):
             'status': 'error',
             'message': f'プロキシエラー: {str(e)}'
         }), 500
+
+
+@app.route('/api/proxy/streams/recorded/<int:video_file_id>/hls')
+@app.route('/api/proxy/streams/recorded/<int:video_file_id>/hls/<path:subpath>')
+def proxy_hls(video_file_id: int, subpath: str = ''):
+    """EPGStation の HLS (m3u8, ts) をプロキシし、CORS を解決する"""
+    try:
+        # ベースURLを組み立て
+        epg_base = f"{config['epgstation_url']}/api/streams/recorded/{video_file_id}/hls"
+        # クエリとパスをそのまま転送
+        upstream_url = epg_base
+        if subpath:
+            upstream_url = f"{epg_base}/{subpath}"
+
+        # クエリストリングも転送
+        params = request.args.to_dict(flat=True)
+
+        print(f"[PROXY-HLS] 転送先: {upstream_url} params={params}")
+
+        # m3u8/ts を取得
+        upstream_resp = requests.get(upstream_url, params=params, stream=True, timeout=30)
+        upstream_resp.raise_for_status()
+
+        # ヘッダーをコピーしつつ CORS 付与
+        headers = {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Range'
+        }
+
+        content_type = upstream_resp.headers.get('Content-Type', '')
+
+        # m3u8 の場合、プレイリスト内の絶対 URL をプロキシ URL に書き換え
+        if 'application/vnd.apple.mpegurl' in content_type or upstream_url.endswith('.m3u8'):
+            text = upstream_resp.text
+            proxy_base = f"{request.host_url.rstrip('/')}/api/proxy/streams/recorded/{video_file_id}/hls"
+            # EPGStation のベースをプロキシベースに置換
+            text = text.replace(config['epgstation_url'], proxy_base)
+            return Response(text, status=200, content_type='application/vnd.apple.mpegurl', headers=headers)
+
+        # それ以外（ts など）はストリーミング転送
+        def generate():
+            try:
+                for chunk in upstream_resp.iter_content(chunk_size=65536):
+                    if chunk:
+                        yield chunk
+            except Exception as e:
+                print(f"[PROXY-HLS] ストリーミングエラー: {str(e)}")
+
+        # Content-Length を転送
+        if upstream_resp.headers.get('Content-Length'):
+            headers['Content-Length'] = upstream_resp.headers.get('Content-Length')
+
+        return Response(
+            stream_with_context(generate()),
+            status=upstream_resp.status_code,
+            content_type=content_type or 'video/mp2t',
+            headers=headers
+        )
+
+    except requests.exceptions.HTTPError as e:
+        status_code = e.response.status_code if hasattr(e, 'response') else 500
+        print(f"[PROXY-HLS] HTTPエラー: {status_code}")
+        return jsonify({'status': 'error', 'message': f'プロキシエラー: {status_code}'}), status_code
+    except requests.exceptions.RequestException as e:
+        print(f"[PROXY-HLS] リクエストエラー: {str(e)}")
+        return jsonify({'status': 'error', 'message': f'EPGStationへの接続エラー: {str(e)}'}), 500
+    except Exception as e:
+        print(f"[PROXY-HLS] 予期しないエラー: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'status': 'error', 'message': f'プロキシエラー: {str(e)}'}), 500
+
+
+@app.route('/api/proxy/streams/recorded/<int:video_file_id>/mp4')
+def proxy_mp4(video_file_id: int):
+    """EPGStation 録画の mp4 ストリーミングをプロキシ（CORS回避・Range対応）"""
+    try:
+        epg_url = f"{config['epgstation_url']}/api/streams/recorded/{video_file_id}/mp4"
+        params = request.args.to_dict(flat=True)
+
+        print(f"[PROXY-MP4] 転送先: {epg_url} params={params}")
+
+        headers = {}
+        range_header = request.headers.get('Range')
+        if range_header:
+            headers['Range'] = range_header
+            print(f"[PROXY-MP4] Range: {range_header}")
+
+        upstream = requests.get(epg_url, params=params, headers=headers, stream=True, timeout=30)
+        upstream.raise_for_status()
+
+        resp_headers = {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Range'
+        }
+
+        if upstream.headers.get('Content-Length'):
+            resp_headers['Content-Length'] = upstream.headers.get('Content-Length')
+        if upstream.headers.get('Content-Range'):
+            resp_headers['Content-Range'] = upstream.headers.get('Content-Range')
+        content_type = upstream.headers.get('Content-Type', 'video/mp4')
+
+        def generate():
+            try:
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if chunk:
+                        yield chunk
+            except Exception as e:
+                print(f"[PROXY-MP4] ストリーミングエラー: {str(e)}")
+
+        return Response(
+            stream_with_context(generate()),
+            status=upstream.status_code,
+            content_type=content_type,
+            headers=resp_headers
+        )
+
+    except requests.exceptions.HTTPError as e:
+        status_code = e.response.status_code if hasattr(e, 'response') else 500
+        print(f"[PROXY-MP4] HTTPエラー: {status_code}")
+        return jsonify({'status': 'error', 'message': f'プロキシエラー: {status_code}'}), status_code
+    except requests.exceptions.RequestException as e:
+        print(f"[PROXY-MP4] リクエストエラー: {str(e)}")
+        return jsonify({'status': 'error', 'message': f'EPGStationへの接続エラー: {str(e)}'}), 500
+    except Exception as e:
+        print(f"[PROXY-MP4] 予期しないエラー: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'status': 'error', 'message': f'プロキシエラー: {str(e)}'}), 500
+
+@app.route('/api/recorded/<int:recorded_id>/playlist.m3u', methods=['GET'])
+def generate_playlist(recorded_id: int):
+    """M3U プレイリストファイルを生成してVLCで再生させる"""
+    try:
+        # 録画情報を取得（タイムアウト短い）
+        info_url = f"{config['epgstation_url']}/api/recorded/{recorded_id}"
+        params = {'isHalfWidth': False}
+        
+        print(f"[M3U] リクエスト開始: {info_url}")
+        print(f"[M3U] パラメータ: {params}")
+        
+        # タイムアウトを5秒に設定（短時間）
+        info_response = requests.get(info_url, params=params, timeout=5)
+        
+        print(f"[M3U] EPGStation応答: Status {info_response.status_code}")
+        
+        if info_response.status_code == 404:
+            error_msg = "プレイリスト生成エラー: 録画が見つかりません"
+            print(f"[M3U] {error_msg}")
+            return error_msg, 404
+        
+        if info_response.status_code != 200:
+            error_msg = f"プレイリスト生成エラー: EPGStation応答コード {info_response.status_code}"
+            print(f"[M3U] {error_msg}")
+            return error_msg, 500
+            
+        recorded_info = info_response.json()
+        
+        # タイトルを取得
+        title = recorded_info.get('name', f'Recording_{recorded_id}')
+        print(f"[M3U] タイトル: {title}")
+        
+        # ビデオファイルの情報を取得
+        video_files = recorded_info.get('videoFiles', [])
+        print(f"[M3U] ビデオファイル数: {len(video_files)}")
+        
+        if not video_files:
+            error_msg = "プレイリスト生成エラー: ビデオファイルが見つかりません"
+            print(f"[M3U] {error_msg}")
+            return error_msg, 404
+        
+        # エンコード済みファイルを優先し、なければTSを使用
+        encoded_files = [f for f in video_files if f.get('type') == 'encoded' and f.get('size', 0) > 0]
+        ts_files = [f for f in video_files if f.get('type') == 'ts' or f.get('filename', '').lower().endswith('.ts')]
+        
+        if encoded_files:
+            video_file = encoded_files[0]
+            file_type = "encoded"
+        elif ts_files:
+            video_file = ts_files[0]
+            file_type = "ts"
+        else:
+            video_file = video_files[0]
+            file_type = "unknown"
+        
+        video_file_id = video_file.get('id')
+        print(f"[M3U] 選択ファイル: ID {video_file_id}, Type {file_type}")
+        
+        # ストリーミングURLを生成
+        if file_type == 'ts' or (file_type == 'unknown' and video_file.get('filename', '').lower().endswith('.ts')):
+            stream_url = f"{request.host_url.rstrip('/')}/api/proxy/videos/{video_file_id}"
+        else:
+            stream_url = f"{config['epgstation_url']}/api/videos/{video_file_id}"
+        
+        print(f"[M3U] ストリーミングURL: {stream_url}")
+        
+        # M3Uプレイリストを生成
+        m3u_content = f"""#EXTM3U
+#EXT-X-VERSION:3
+#EXTINF:-1,{title}
+{stream_url}
+"""
+        
+        # ファイル名を生成（ASCII文字のみに限定）
+        # 日本語や特殊文字は除外
+        safe_title = "".join(
+            c for c in title 
+            if ord(c) < 128 and (c.isalnum() or c in (' ', '-', '_', '.'))
+        ).rstrip()
+        
+        # ファイル名が空の場合はIDを使用
+        if not safe_title or safe_title.isspace():
+            safe_title = f"recording_{recorded_id}"
+        
+        # スペースをアンダースコアに置換
+        playlist_filename = safe_title.replace(' ', '_') + '.m3u'
+        
+        print(f"[M3U] プレイリスト生成完了: {playlist_filename}")
+        
+        # M3Uファイルをダウンロードとして返す
+        # HTTP ヘッダーのエンコーディング問題を避けるため、ASCII限定ファイル名を使用
+        response = Response(
+            m3u_content.encode('utf-8'),
+            mimetype='application/vnd.apple.mpegurl',
+            headers={
+                'Content-Disposition': f'attachment; filename="{playlist_filename}"',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                'Pragma': 'no-cache',
+                'Expires': '0',
+                'X-Content-Type-Options': 'nosniff'
+            }
+        )
+        response.headers['Access-Control-Allow-Origin'] = '*'
+        return response
+        
+    except requests.exceptions.Timeout:
+        error_msg = "プレイリスト生成エラー: EPGStationの応答がタイムアウトしました"
+        print(f"[M3U] {error_msg}")
+        return error_msg, 504
+    except requests.exceptions.ConnectionError as e:
+        error_msg = f"プレイリスト生成エラー: EPGStationに接続できません"
+        print(f"[M3U] {error_msg}: {str(e)}")
+        return error_msg, 503
+    except requests.exceptions.HTTPError as e:
+        error_msg = f"プレイリスト生成エラー: HTTPエラー {str(e)}"
+        print(f"[M3U] {error_msg}")
+        return error_msg, 500
+    except Exception as e:
+        error_msg = f"プレイリスト生成エラー: {str(e)}"
+        print(f"[M3U] {error_msg}")
+        import traceback
+        traceback.print_exc()
+        return error_msg, 500
 
 def load_user_dictionary():
     """ユーザー辞書から番組名を読み込む"""
@@ -1282,4 +1526,4 @@ if __name__ == '__main__':
     print("ブラウザで http://localhost:5000 にアクセスしてください")
     print("=" * 60)
     
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='0.0.0.0', port=5000, debug=False)

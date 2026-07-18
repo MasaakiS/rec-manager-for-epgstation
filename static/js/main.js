@@ -464,7 +464,6 @@ function updateTotalSize() {
 async function playVideo(recordedId, recordedName) {
     const videoModal = document.getElementById('video-modal');
     const videoPlayer = document.getElementById('video-player');
-    const videoSource = document.getElementById('video-source');
     const videoTitle = document.getElementById('video-title');
 
     // 既存のプレーヤーインスタンスをクリーンアップ
@@ -492,22 +491,6 @@ async function playVideo(recordedId, recordedName) {
             } else {
                 showMessage('動画の再生に失敗しました: ' + data.message, 'error');
             }
-            return;
-        }
-
-        if (data.status === 'mpegts') {
-            console.log('[DEBUG] TSファイル検出:', data.url);
-            const epgstationBase = resolveEpgstationUrl();
-            const epgstationUrl = `${epgstationBase}/#/recorded/${recordedId}`;
-            showTsPlaybackOptions(data.url, epgstationUrl, data.downloadUrl || data.url, recordedId);
-            return;
-        }
-
-        if (data.status === 'ts_only') {
-            const epgstationBase = resolveEpgstationUrl();
-            const encodeUrl = `${epgstationBase}/#/recorded/${data.recordedId}`;
-            const downloadUrl = data.downloadUrl;
-            showTsPlaybackOptions(data.url, encodeUrl, downloadUrl, data.recordedId);
             return;
         }
 
@@ -539,7 +522,7 @@ async function playVideo(recordedId, recordedName) {
                     }
                 });
             } else if (videoPlayer.canPlayType('application/vnd.apple.mpegurl')) {
-                videoSource.src = data.url;
+                videoPlayer.src = data.url;
                 videoPlayer.load();
                 videoModal.style.display = 'block';
                 videoPlayer.play().catch(error => {
@@ -551,7 +534,7 @@ async function playVideo(recordedId, recordedName) {
             }
         } else {
             const streamUrl = data.url || `/api/recorded/${recordedId}/stream`;
-            videoSource.src = streamUrl;
+            videoPlayer.src = streamUrl;
             videoPlayer.load();
             videoModal.style.display = 'block';
             
@@ -563,7 +546,7 @@ async function playVideo(recordedId, recordedName) {
     } catch (error) {
         console.error('ストリーミング情報取得エラー:', error);
         const streamUrl = `/api/recorded/${recordedId}/stream`;
-        videoSource.src = streamUrl;
+        videoPlayer.src = streamUrl;
         videoPlayer.load();
         videoModal.style.display = 'block';
         
@@ -579,102 +562,37 @@ function closeVideoPlayer() {
     const videoModal = document.getElementById('video-modal');
     const videoPlayer = document.getElementById('video-player');
     
+    // HLS をクリーンアップ
     if (hls) {
-        hls.destroy();
+        console.log('[CLEANUP] HLS インスタンスを破棄');
+        try {
+            hls.destroy();
+        } catch (e) {
+            console.warn('[CLEANUP] HLS destroy() エラー:', e);
+        }
         hls = null;
     }
+    
+    // mpegts をクリーンアップ
     if (mpegtsPlayer) {
-        mpegtsPlayer.destroy();
+        console.log('[CLEANUP] mpegts インスタンスを破棄');
+        try {
+            mpegtsPlayer.destroy();
+        } catch (e) {
+            console.warn('[CLEANUP] mpegts destroy() エラー:', e);
+        }
         mpegtsPlayer = null;
     }
     
+    // video 要素をリセット
     videoPlayer.pause();
-    videoPlayer.currentTime = 0;
-    videoModal.style.display = 'none';
-}
-
-// =========================================
-// TSファイル再生オプション
-// =========================================
-
-let currentTsUrl = '';
-let currentEpgstationUrl = '';
-let currentDownloadUrl = '';
-let currentRecordedId = '';
-
-function showTsPlaybackOptions(tsUrl, epgstationUrl, downloadUrl, recordedId) {
-    currentTsUrl = tsUrl;
-    currentEpgstationUrl = epgstationUrl;
-    currentDownloadUrl = downloadUrl;
-    currentRecordedId = recordedId;
+    videoPlayer.removeAttribute('src');
+    while (videoPlayer.firstChild) {
+        videoPlayer.removeChild(videoPlayer.firstChild);
+    }
     
-    document.getElementById('ts-url-display').style.display = 'none';
-    document.getElementById('ts-options-modal').style.display = 'block';
-}
-
-function closeTsOptionsModal() {
-    document.getElementById('ts-options-modal').style.display = 'none';
-}
-
-function openInVlc() {
-    const tsUrl = currentTsUrl || '';
-    let normalizedTsUrl = tsUrl.replace(/^vlc:\/\//i, '');
-    if (/^https?(\/\/)/i.test(normalizedTsUrl)) {
-        normalizedTsUrl = normalizedTsUrl.replace(/^(https?)(\/\/)/i, '$1://');
-    }
-    const vlcUrl = `vlc://${normalizedTsUrl}`;
-
-    try {
-        window.location.href = vlcUrl;
-    } catch (e) {
-        console.warn('VLC起動試行で例外:', e);
-    }
-
-    const iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
-    iframe.src = vlcUrl;
-    document.body.appendChild(iframe);
-    setTimeout(() => {
-        document.body.removeChild(iframe);
-    }, 1000);
-
-    showMessage('VLCを起動しています。反応が無い場合は「URLをコピー」から手動で開いてください。', 'info');
-}
-
-function downloadTsFile() {
-    if (currentDownloadUrl) {
-        window.open(currentDownloadUrl, '_blank');
-    } else {
-        const a = document.createElement('a');
-        a.href = currentTsUrl;
-        a.download = `recording_${currentRecordedId}.ts`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-    }
-    showMessage('ダウンロードを開始しました', 'success');
-}
-
-function openInEpgstation() {
-    if (currentEpgstationUrl) {
-        window.open(currentEpgstationUrl, '_blank');
-    }
-    closeTsOptionsModal();
-}
-
-function copyTsUrl() {
-    navigator.clipboard.writeText(currentTsUrl).then(() => {
-        showMessage('URLをクリップボードにコピーしました', 'success');
-        
-        const urlDisplay = document.getElementById('ts-url-display');
-        urlDisplay.textContent = currentTsUrl;
-        urlDisplay.style.display = 'block';
-    }).catch(err => {
-        const urlDisplay = document.getElementById('ts-url-display');
-        urlDisplay.textContent = currentTsUrl;
-        urlDisplay.style.display = 'block';
-        showMessage('URLを下に表示しました。手動でコピーしてください。', 'info');
-    });
+    // モーダルを閉じる
+    videoModal.style.display = 'none';
 }
 
 // =========================================
@@ -875,7 +793,6 @@ window.onclick = function(event) {
     const deleteModal = document.getElementById('delete-modal');
     const encodeModal = document.getElementById('encode-modal');
     const protectModal = document.getElementById('protect-modal');
-    const tsOptionsModal = document.getElementById('ts-options-modal');
     const dictModal = document.getElementById('dict-modal');
     
     if (event.target === deleteModal) {
@@ -884,8 +801,6 @@ window.onclick = function(event) {
         closeModal('encode-modal');
     } else if (event.target === protectModal) {
         closeModal('protect-modal');
-    } else if (event.target === tsOptionsModal) {
-        closeTsOptionsModal();
     } else if (event.target === dictModal) {
         closeDictModal();
     }
