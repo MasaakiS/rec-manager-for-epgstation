@@ -461,6 +461,49 @@ function updateTotalSize() {
 // 動画再生
 // =========================================
 
+function resetVideoPlaybackDisplay(videoPlayer) {
+    if (!videoPlayer) return;
+
+    videoPlayer.style.width = '';
+    videoPlayer.style.height = '';
+    videoPlayer.style.maxWidth = '';
+    videoPlayer.style.objectFit = '';
+    videoPlayer.style.transform = '';
+    videoPlayer.style.transformOrigin = '';
+}
+
+function applyVideoPlaybackDisplay(videoPlayer) {
+    if (!videoPlayer) return;
+
+    const width = videoPlayer.videoWidth || 0;
+    const height = videoPlayer.videoHeight || 0;
+
+    if (!width || !height) return;
+
+    const aspectRatio = width / height;
+    const isFourThreeLike = Math.abs(aspectRatio - (4 / 3)) <= 0.05;
+    const videoContainer = document.querySelector('.video-player-container');
+    const videoModalContent = document.getElementById('video-modal')?.querySelector('.video-modal-content');
+
+    if (!isFourThreeLike) {
+        resetVideoPlaybackDisplay(videoPlayer);
+        if (videoContainer) videoContainer.style.overflow = '';
+        if (videoModalContent) videoModalContent.style.overflow = '';
+        return;
+    }
+
+    const adjustedWidth = Math.round(width * (4 / 3));
+    const adjustedHeight = height;
+
+    videoPlayer.style.width = `${adjustedWidth}px`;
+    videoPlayer.style.height = `${adjustedHeight}px`;
+    videoPlayer.style.maxWidth = 'none';
+    videoPlayer.style.objectFit = 'fill';
+
+    if (videoContainer) videoContainer.style.overflow = 'auto';
+    if (videoModalContent) videoModalContent.style.overflow = 'auto';
+}
+
 async function playVideo(recordedId, recordedName) {
     const videoModal = document.getElementById('video-modal');
     const videoPlayer = document.getElementById('video-player');
@@ -477,6 +520,9 @@ async function playVideo(recordedId, recordedName) {
     }
 
     videoTitle.textContent = recordedName;
+    resetVideoPlaybackDisplay(videoPlayer);
+    videoPlayer.onloadedmetadata = () => applyVideoPlaybackDisplay(videoPlayer);
+    videoPlayer.onloadeddata = () => applyVideoPlaybackDisplay(videoPlayer);
 
     try {
         console.log('[DEBUG] ストリーミング情報を取得中:', recordedId);
@@ -586,6 +632,9 @@ function closeVideoPlayer() {
     
     // video 要素をリセット
     videoPlayer.pause();
+    videoPlayer.onloadedmetadata = null;
+    videoPlayer.onloadeddata = null;
+    resetVideoPlaybackDisplay(videoPlayer);
     videoPlayer.removeAttribute('src');
     while (videoPlayer.firstChild) {
         videoPlayer.removeChild(videoPlayer.firstChild);
