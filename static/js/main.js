@@ -9,6 +9,7 @@ let config = {};
 let currentSort = 'date-desc';
 let searchQuery = '';
 let encodeOptions = [];
+let userDictEntries = [];
 
 // HLS.jsとmpegts.jsインスタンス
 let hls = null;
@@ -172,19 +173,20 @@ function getTotalFileSize(record) {
     return 0;
 }
 
+// 録画時間をミリ秒で取得
+function getDurationMs(record) {
+    if (record.duration && record.duration > 0) {
+        return record.duration;
+    }
+    if (record.startAt && record.endAt) {
+        return Math.max(0, record.endAt - record.startAt);
+    }
+    return 0;
+}
+
 // 時間をフォーマット（ミリ秒をHH:mm形式に）
 function formatDuration(record) {
-    let ms;
-    
-    // durationフィールドがあれば使用、なければstartAtとendAtから計算
-    if (record.duration && record.duration > 0) {
-        ms = record.duration;
-    } else if (record.startAt && record.endAt) {
-        ms = record.endAt - record.startAt;
-    } else {
-        return '-';
-    }
-    
+    const ms = getDurationMs(record);
     if (ms <= 0) return '-';
     const totalSeconds = Math.floor(ms / 1000);
     const hours = Math.floor(totalSeconds / 3600);
@@ -219,10 +221,60 @@ function handleSearch(event) {
     }
 }
 
-// ソートを適用
+// 列ごとのデフォルトソート方向
+const DEFAULT_SORT_DIR = {
+    name: 'asc',
+    channel: 'asc',
+    date: 'desc',
+    duration: 'desc',
+    size: 'desc',
+    format: 'asc',
+    status: 'desc',
+};
+
+// ソートを適用（ドロップダウン変更時）
 function applySort() {
     currentSort = document.getElementById('sort-select').value;
     applyFiltersAndSort();
+}
+
+// テーブルヘッダークリックによるソート切り替え
+function sortByColumn(column) {
+    const [activeCol, activeDir] = (currentSort || 'date-desc').split('-');
+    let nextDir;
+    if (activeCol === column) {
+        nextDir = activeDir === 'asc' ? 'desc' : 'asc';
+    } else {
+        nextDir = DEFAULT_SORT_DIR[column] || 'asc';
+    }
+
+    currentSort = `${column}-${nextDir}`;
+
+    const sortSelect = document.getElementById('sort-select');
+    if (sortSelect && Array.from(sortSelect.options).some(opt => opt.value === currentSort)) {
+        sortSelect.value = currentSort;
+    }
+
+    applyFiltersAndSort();
+}
+
+// 状態ソート用の優先スコア（エンコード中 > 保護 > 通常）
+function getStatusScore(record) {
+    return (record.isEncoding ? 2 : 0) + (record.isProtected ? 1 : 0);
+}
+
+// ソート可能なテーブルヘッダーセルを生成
+function renderSortableHeader(column, label) {
+    const [activeCol, activeDir] = (currentSort || 'date-desc').split('-');
+    const isActive = activeCol === column;
+    const indicator = isActive ? (activeDir === 'asc' ? '▲' : '▼') : '⇅';
+    const ariaSort = isActive ? (activeDir === 'asc' ? 'ascending' : 'descending') : 'none';
+    const activeClass = isActive ? ' active-sort' : '';
+    const nextHint = isActive
+        ? (activeDir === 'asc' ? '降順に切り替え' : '昇順に切り替え')
+        : 'クリックで並び替え';
+
+    return `<th class="sortable-th${activeClass}" onclick="sortByColumn('${column}')" aria-sort="${ariaSort}" title="${label}で並び替え（${nextHint}）">${label}<span class="sort-indicator">${indicator}</span></th>`;
 }
 
 // 文字列を正規化（全角・半角を統一）
@@ -255,37 +307,65 @@ function normalizeString(str) {
 
 // フィルタとソートを適用
 function applyFiltersAndSort() {
-    // 検索フィルタ
+    // 検索フィルタ（辞書エイリアス連動対応）
     if (searchQuery) {
+        const query = normalizeString(searchQuery);
+        const searchTerms = new Set([query]);
+
+        // 検索語がユーザー辞書の正規名・別名と一致する場合、その全エイリアスも検索対象に含める
+        for (const entry of userDictEntries) {
+            const keys = [entry.program_name, ...(entry.aliases || [])]
+                .map(k => normalizeString(k))
+                .filter(Boolean);
+            if (keys.includes(query)) {
+                keys.forEach(k => searchTerms.add(k));
+            }
+        }
+
+        const termList = Array.from(searchTerms);
         filteredData = recordedData.filter(record => {
             const name = normalizeString(record.name || '');
-            const query = normalizeString(searchQuery);
-            return name.includes(query);
+            return termList.some(term => name.includes(term));
         });
     } else {
         filteredData = [...recordedData];
     }
 
-    // ソート
+    // ソート（同値の場合は録画日時の新しい順を副キーにする）
+    const [sortCol, sortDir] = (currentSort || 'date-desc').split('-');
+    const dirMultiplier = sortDir === 'asc' ? 1 : -1;
+
     filteredData.sort((a, b) => {
-        switch (currentSort) {
-            case 'date-desc':
-                return (b.startAt || 0) - (a.startAt || 0);
-            case 'date-asc':
-                return (a.startAt || 0) - (b.startAt || 0);
-            case 'name-asc':
-                return (a.name || '').localeCompare(b.name || '', 'ja');
-            case 'name-desc':
-                return (b.name || '').localeCompare(a.name || '', 'ja');
-            case 'size-desc':
-                return getTotalFileSize(b) - getTotalFileSize(a);
-            case 'size-asc':
-                return getTotalFileSize(a) - getTotalFileSize(b);
-            case 'channel-asc':
-                return (a.channelName || '').localeCompare(b.channelName || '', 'ja');
+        let diff = 0;
+        switch (sortCol) {
+            case 'date':
+                diff = (a.startAt || 0) - (b.startAt || 0);
+                break;
+            case 'name':
+                diff = (a.name || '').localeCompare(b.name || '', 'ja', { numeric: true });
+                break;
+            case 'channel':
+                diff = (a.channelName || '').localeCompare(b.channelName || '', 'ja', { numeric: true });
+                break;
+            case 'duration':
+                diff = getDurationMs(a) - getDurationMs(b);
+                break;
+            case 'size':
+                diff = getTotalFileSize(a) - getTotalFileSize(b);
+                break;
+            case 'format':
+                diff = (a.fileFormat || '').localeCompare(b.fileFormat || '', 'ja');
+                break;
+            case 'status':
+                diff = getStatusScore(a) - getStatusScore(b);
+                break;
             default:
-                return 0;
+                diff = 0;
         }
+        if (diff !== 0) {
+            return diff * dirMultiplier;
+        }
+        return (b.startAt || 0) - (a.startAt || 0);
     });
 
     document.getElementById('display-count').textContent = filteredData.length;
@@ -317,13 +397,13 @@ function renderTable() {
                     <th class="checkbox-col">
                         <input type="checkbox" id="select-all-checkbox" onchange="toggleSelectAll(this)">
                     </th>
-                    <th>番組名</th>
-                    <th>チャンネル</th>
-                    <th>日時</th>
-                    <th>時間</th>
-                    <th>サイズ</th>
-                    <th>形式</th>
-                    <th>状態</th>
+                    ${renderSortableHeader('name', '番組名')}
+                    ${renderSortableHeader('channel', 'チャンネル')}
+                    ${renderSortableHeader('date', '日時')}
+                    ${renderSortableHeader('duration', '時間')}
+                    ${renderSortableHeader('size', 'サイズ')}
+                    ${renderSortableHeader('format', '形式')}
+                    ${renderSortableHeader('status', '状態')}
                     <th style="width: 80px;">再生</th>
                 </tr>
             </thead>
@@ -886,6 +966,8 @@ window.addEventListener('message', function(event) {
             searchInput.value = programName;
             applySearch();
         }
+    } else if (event.data && event.data.action === 'dictUpdated') {
+        loadDictCount();
     }
 });
 
@@ -898,7 +980,8 @@ function loadDictCount() {
         .then(response => response.json())
         .then(data => {
             if (data.status === 'ok') {
-                const count = data.entries.length;
+                userDictEntries = data.entries || [];
+                const count = userDictEntries.length;
                 document.getElementById('dict-count').textContent = `${count}件`;
             }
         })
@@ -910,14 +993,46 @@ function loadDictCount() {
 function openDictModal() {
     const modal = document.getElementById('dict-modal');
     modal.style.display = 'block';
+    resetDictForm();
     loadDictEntries();
 }
 
 function closeDictModal() {
     const modal = document.getElementById('dict-modal');
     modal.style.display = 'none';
-    document.getElementById('dict-program-name').value = '';
-    document.getElementById('dict-description').value = '';
+    resetDictForm();
+}
+
+function resetDictForm() {
+    const originalInput = document.getElementById('dict-edit-original');
+    const nameInput = document.getElementById('dict-program-name');
+    const aliasesInput = document.getElementById('dict-aliases');
+    const descInput = document.getElementById('dict-description');
+    const titleEl = document.getElementById('dict-form-title');
+    const submitBtn = document.getElementById('dict-submit-btn');
+    const cancelBtn = document.getElementById('dict-cancel-edit-btn');
+
+    if (originalInput) originalInput.value = '';
+    if (nameInput) nameInput.value = '';
+    if (aliasesInput) aliasesInput.value = '';
+    if (descInput) descInput.value = '';
+    if (titleEl) titleEl.textContent = '新しいエントリを追加';
+    if (submitBtn) submitBtn.textContent = '➕ 辞書に追加';
+    if (cancelBtn) cancelBtn.style.display = 'none';
+}
+
+function startEditDictEntry(index) {
+    const entry = userDictEntries[index];
+    if (!entry) return;
+
+    document.getElementById('dict-edit-original').value = entry.program_name || '';
+    document.getElementById('dict-program-name').value = entry.program_name || '';
+    document.getElementById('dict-aliases').value = (entry.aliases || []).join(', ');
+    document.getElementById('dict-description').value = entry.description || '';
+    document.getElementById('dict-form-title').textContent = `エントリを編集: ${entry.program_name}`;
+    document.getElementById('dict-submit-btn').textContent = '💾 変更を保存';
+    document.getElementById('dict-cancel-edit-btn').style.display = 'inline-block';
+    document.getElementById('dict-program-name').focus();
 }
 
 function loadDictEntries() {
@@ -928,28 +1043,40 @@ function loadDictEntries() {
         .then(response => response.json())
         .then(data => {
             if (data.status === 'ok') {
-                if (data.entries.length === 0) {
+                userDictEntries = data.entries || [];
+                document.getElementById('dict-count').textContent = `${userDictEntries.length}件`;
+
+                if (userDictEntries.length === 0) {
                     container.innerHTML = '<div class="dict-empty">まだエントリがありません</div>';
                 } else {
                     let html = '';
-                    data.entries.forEach(entry => {
+                    userDictEntries.forEach((entry, index) => {
+                        const aliasesHtml = (entry.aliases && entry.aliases.length > 0)
+                            ? `<div class="dict-item-aliases">${entry.aliases.map(a => `<span class="dict-alias-badge">別名: ${escapeHtml(a)}</span>`).join('')}</div>`
+                            : '';
+
                         html += `
                             <div class="dict-item">
                                 <div class="dict-item-info">
                                     <div class="dict-item-name">${escapeHtml(entry.program_name)}</div>
                                     ${entry.description ? `<div class="dict-item-desc">${escapeHtml(entry.description)}</div>` : ''}
+                                    ${aliasesHtml}
                                 </div>
-                                <button class="dict-item-delete" onclick="deleteDictEntry('${escapeHtml(entry.program_name).replace(/'/g, "\\'")}')">
-                                    🗑️ 削除
-                                </button>
+                                <div class="dict-item-actions">
+                                    <button class="dict-item-edit" onclick="startEditDictEntry(${index})">
+                                        ✏️ 編集
+                                    </button>
+                                    <button class="dict-item-delete" onclick="deleteDictEntryByIndex(${index})">
+                                        🗑️ 削除
+                                    </button>
+                                </div>
                             </div>
                         `;
                     });
                     container.innerHTML = html;
                 }
-                loadDictCount();
             } else {
-                container.innerHTML = '<div class="dict-empty">エラー: ' + data.message + '</div>';
+                container.innerHTML = '<div class="dict-empty">エラー: ' + escapeHtml(data.message) + '</div>';
             }
         })
         .catch(error => {
@@ -958,8 +1085,10 @@ function loadDictEntries() {
         });
 }
 
-function addDictEntry() {
+function saveDictEntry() {
+    const originalName = document.getElementById('dict-edit-original').value.trim();
     const programName = document.getElementById('dict-program-name').value.trim();
+    const aliases = document.getElementById('dict-aliases').value.trim();
     const description = document.getElementById('dict-description').value.trim();
 
     if (!programName) {
@@ -967,31 +1096,52 @@ function addDictEntry() {
         return;
     }
 
+    const isEdit = Boolean(originalName);
+    const method = isEdit ? 'PUT' : 'POST';
+    const payload = isEdit
+        ? {
+            original_program_name: originalName,
+            program_name: programName,
+            aliases: aliases,
+            description: description
+        }
+        : {
+            program_name: programName,
+            aliases: aliases,
+            description: description
+        };
+
     fetch('/api/user_dict', {
-        method: 'POST',
+        method: method,
         headers: {
             'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-            program_name: programName,
-            description: description
-        })
+        body: JSON.stringify(payload)
     })
     .then(response => response.json())
     .then(data => {
         if (data.status === 'ok') {
-            alert('辞書に追加しました');
-            document.getElementById('dict-program-name').value = '';
-            document.getElementById('dict-description').value = '';
+            alert(isEdit ? '辞書を更新しました' : '辞書に追加しました');
+            resetDictForm();
             loadDictEntries();
         } else {
             alert('エラー: ' + data.message);
         }
     })
     .catch(error => {
-        alert('追加に失敗しました');
-        console.error('辞書エントリの追加に失敗:', error);
+        alert(isEdit ? '更新に失敗しました' : '追加に失敗しました');
+        console.error('辞書エントリの保存に失敗:', error);
     });
+}
+
+function addDictEntry() {
+    saveDictEntry();
+}
+
+function deleteDictEntryByIndex(index) {
+    const entry = userDictEntries[index];
+    if (!entry) return;
+    deleteDictEntry(entry.program_name);
 }
 
 function deleteDictEntry(programName) {
@@ -1012,6 +1162,7 @@ function deleteDictEntry(programName) {
     .then(data => {
         if (data.status === 'ok') {
             alert('辞書から削除しました');
+            resetDictForm();
             loadDictEntries();
         } else {
             alert('エラー: ' + data.message);

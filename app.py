@@ -10,9 +10,12 @@ import requests
 import json
 import os
 import yaml
+import csv
+import re
+import unicodedata
+from difflib import SequenceMatcher
 from pathlib import Path
-from typing import List, Dict, Any, Optional
-from janome.tokenizer import Tokenizer
+from typing import List, Dict, Any, Optional, Tuple
 
 app = Flask(__name__)
 CORS(app)
@@ -1101,299 +1104,763 @@ def generate_playlist(recorded_id: int):
         traceback.print_exc()
         return error_msg, 500
 
-def load_user_dictionary():
-    """ユーザー辞書から番組名を読み込む"""
-    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
-    program_names = []
-    
+def get_user_dict_path() -> str:
+    """ユーザー辞書CSVのパスを取得"""
+    return os.path.join(os.path.dirname(__file__), 'user_dict.csv')
+
+
+def parse_aliases(raw_aliases: Any) -> List[str]:
+    """エイリアス入力（文字列または配列）を正規化されたリストに変換"""
+    if not raw_aliases:
+        return []
+    if isinstance(raw_aliases, str):
+        tokens = re.split(r'[|,、\n]+', raw_aliases)
+    elif isinstance(raw_aliases, list):
+        tokens = [str(item) for item in raw_aliases]
+    else:
+        return []
+
+    seen = set()
+    result = []
+    for token in tokens:
+        cleaned = token.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
+
+
+def load_user_dictionary_entries() -> List[Dict[str, Any]]:
+    """ユーザー辞書から全エントリ（正規名・説明・エイリアス）を読み込む
+
+    CSV形式（後方互換あり）:
+      col0: program_name（正規番組名）
+      col1: description（説明。旧Janome形式では '名詞'）
+      col2: legacy_reading（旧Janome形式の読み。エイリアスには使わない）
+      col3: aliases（'|' 区切りの別名リスト）
+    """
+    user_dict_path = get_user_dict_path()
+    entries: List[Dict[str, Any]] = []
+
     if os.path.exists(user_dict_path):
         try:
-            with open(user_dict_path, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith('#'):
-                        parts = line.split(',')
-                        if len(parts) >= 2:
-                            # CSVの最初のカラムが番組名
-                            program_name = parts[0].strip()
-                            program_names.append(program_name)
+            with open(user_dict_path, 'r', encoding='utf-8', newline='') as f:
+                for raw_line in f:
+                    stripped = raw_line.strip()
+                    if not stripped or stripped.startswith('#'):
+                        continue
+                    row = next(csv.reader([stripped]))
+                    if not row:
+                        continue
+                    program_name = row[0].strip()
+                    if not program_name:
+                        continue
+                    description = row[1].strip() if len(row) > 1 else ''
+                    reading = row[2].strip() if len(row) > 2 else ''
+                    aliases = parse_aliases(row[3]) if len(row) > 3 else []
+                    entries.append({
+                        'program_name': program_name,
+                        'description': description,
+                        'reading': reading,
+                        'aliases': aliases,
+                    })
         except Exception as e:
             print(f"ユーザー辞書読み込みエラー: {e}")
-    
-    return program_names
+
+    return entries
+
+
+def save_user_dictionary_entries(entries: List[Dict[str, Any]], comment_lines: Optional[List[str]] = None) -> None:
+    """ユーザー辞書エントリをCSVに書き戻す（コメント行を保持）"""
+    user_dict_path = get_user_dict_path()
+    with open(user_dict_path, 'w', encoding='utf-8', newline='') as f:
+        if comment_lines:
+            for line in comment_lines:
+                f.write(line if line.endswith('\n') else f"{line}\n")
+        writer = csv.writer(f)
+        for entry in entries:
+            program_name = entry.get('program_name', '').strip()
+            if not program_name:
+                continue
+            description = entry.get('description', '').strip()
+            reading = entry.get('reading', '').strip()
+            aliases = parse_aliases(entry.get('aliases', []))
+            if aliases:
+                writer.writerow([program_name, description, reading, '|'.join(aliases)])
+            elif reading:
+                writer.writerow([program_name, description, reading])
+            else:
+                writer.writerow([program_name, description])
+
+
+def read_user_dict_comments() -> List[str]:
+    """ユーザー辞書内のコメント行を抽出"""
+    user_dict_path = get_user_dict_path()
+    comments: List[str] = []
+    if os.path.exists(user_dict_path):
+        with open(user_dict_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                if line.strip().startswith('#'):
+                    comments.append(line)
+    return comments
+
+
+def load_user_dictionary() -> List[str]:
+    """ユーザー辞書から番組名リストを読み込む（互換ヘルパー）"""
+    return [entry['program_name'] for entry in load_user_dictionary_entries()]
+
 
 @app.route('/api/user_dict', methods=['GET'])
 def get_user_dictionary():
     """ユーザー辞書の全エントリを取得"""
-    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
-    entries = []
-    
-    if os.path.exists(user_dict_path):
-        try:
-            with open(user_dict_path, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith('#'):
-                        parts = line.split(',')
-                        if len(parts) >= 2:
-                            entries.append({
-                                'program_name': parts[0].strip(),
-                                'description': parts[1].strip() if len(parts) > 1 else ''
-                            })
-        except Exception as e:
-            return jsonify({'status': 'error', 'message': str(e)}), 500
-    
-    return jsonify({'status': 'ok', 'entries': entries})
+    try:
+        entries = [
+            {
+                'program_name': entry['program_name'],
+                'description': entry['description'],
+                'aliases': entry['aliases'],
+            }
+            for entry in load_user_dictionary_entries()
+        ]
+        return jsonify({'status': 'ok', 'entries': entries})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
 
 @app.route('/api/user_dict', methods=['POST'])
 def add_user_dictionary_entry():
-    """ユーザー辞書にエントリを追加"""
-    data = request.json
+    """ユーザー辞書にエントリを追加（エイリアス対応）"""
+    data = request.json or {}
     program_name = data.get('program_name', '').strip()
     description = data.get('description', '').strip()
-    
+    aliases = parse_aliases(data.get('aliases', []))
+
     if not program_name:
         return jsonify({'status': 'error', 'message': '番組名が空です'}), 400
-    
-    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
-    
-    # 重複チェック
-    existing = []
-    if os.path.exists(user_dict_path):
-        try:
-            with open(user_dict_path, 'r', encoding='utf-8') as f:
-                existing = [line.strip() for line in f if line.strip() and not line.startswith('#')]
-        except Exception as e:
-            return jsonify({'status': 'error', 'message': str(e)}), 500
-    
-    # 既存エントリをチェック
-    for line in existing:
-        parts = line.split(',')
-        if len(parts) >= 1 and parts[0].strip() == program_name:
-            return jsonify({'status': 'error', 'message': '既に登録されています'}), 400
-    
-    # 追加
+
+    # 正規名と同じ文字列がエイリアスに含まれていれば除外
+    norm_prog = normalize_for_match(program_name)
+    aliases = [a for a in aliases if normalize_for_match(a) != norm_prog]
+
     try:
-        with open(user_dict_path, 'a', encoding='utf-8') as f:
-            f.write(f"{program_name},{description}\n")
+        entries = load_user_dictionary_entries()
+        comments = read_user_dict_comments()
+
+        # 重複チェック（NFKC正規化ベース）
+        for entry in entries:
+            if normalize_for_match(entry['program_name']) == norm_prog:
+                return jsonify({'status': 'error', 'message': '既に登録されています'}), 400
+
+        entries.append({
+            'program_name': program_name,
+            'description': description,
+            'reading': '',
+            'aliases': aliases,
+        })
+        save_user_dictionary_entries(entries, comments)
         return jsonify({'status': 'ok', 'message': '辞書に追加しました'})
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
+
+@app.route('/api/user_dict', methods=['PUT'])
+def update_user_dictionary_entry():
+    """ユーザー辞書の既存エントリを更新（番組名・説明・エイリアス）"""
+    data = request.json or {}
+    original_name = (data.get('original_program_name') or data.get('program_name') or '').strip()
+    new_name = (data.get('program_name') or original_name).strip()
+    description = data.get('description', '').strip()
+    aliases = parse_aliases(data.get('aliases', []))
+
+    if not original_name or not new_name:
+        return jsonify({'status': 'error', 'message': '番組名が空です'}), 400
+
+    norm_new = normalize_for_match(new_name)
+    aliases = [a for a in aliases if normalize_for_match(a) != norm_new]
+
+    try:
+        entries = load_user_dictionary_entries()
+        comments = read_user_dict_comments()
+
+        target_index = None
+        for idx, entry in enumerate(entries):
+            if entry['program_name'] == original_name:
+                target_index = idx
+                break
+
+        if target_index is None:
+            return jsonify({'status': 'error', 'message': 'エントリが見つかりません'}), 404
+
+        # 変更後の番組名が他のエントリと重複していないか確認
+        for idx, entry in enumerate(entries):
+            if idx != target_index and normalize_for_match(entry['program_name']) == norm_new:
+                return jsonify({'status': 'error', 'message': '同じ番組名が既に登録されています'}), 400
+
+        entries[target_index]['program_name'] = new_name
+        entries[target_index]['description'] = description
+        entries[target_index]['aliases'] = aliases
+
+        save_user_dictionary_entries(entries, comments)
+        return jsonify({'status': 'ok', 'message': '辞書を更新しました'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
 @app.route('/api/user_dict', methods=['DELETE'])
 def delete_user_dictionary_entry():
     """ユーザー辞書からエントリを削除"""
-    data = request.json
+    data = request.json or {}
     program_name = data.get('program_name', '').strip()
-    
+
     if not program_name:
         return jsonify({'status': 'error', 'message': '番組名が空です'}), 400
-    
-    user_dict_path = os.path.join(os.path.dirname(__file__), 'user_dict.csv')
-    
-    if not os.path.exists(user_dict_path):
+
+    if not os.path.exists(get_user_dict_path()):
         return jsonify({'status': 'error', 'message': '辞書ファイルが存在しません'}), 404
-    
-    # ファイルを読み込み、該当エントリ以外を保持
+
     try:
-        lines = []
-        found = False
-        with open(user_dict_path, 'r', encoding='utf-8') as f:
-            for line in f:
-                stripped = line.strip()
-                if stripped and not stripped.startswith('#'):
-                    parts = stripped.split(',')
-                    if len(parts) >= 1 and parts[0].strip() == program_name:
-                        found = True
-                        continue
-                lines.append(line)
-        
-        if not found:
+        entries = load_user_dictionary_entries()
+        comments = read_user_dict_comments()
+
+        new_entries = [e for e in entries if e['program_name'] != program_name]
+        if len(new_entries) == len(entries):
             return jsonify({'status': 'error', 'message': 'エントリが見つかりません'}), 404
-        
-        # ファイルに書き戻し
-        with open(user_dict_path, 'w', encoding='utf-8') as f:
-            f.writelines(lines)
-        
+
+        save_user_dictionary_entries(new_entries, comments)
         return jsonify({'status': 'ok', 'message': '辞書から削除しました'})
     except Exception as e:
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
-def find_program_name_in_dict(title: str, dict_names: list) -> str:
-    """タイトルからユーザー辞書の番組名を検索"""
-    # 完全一致を優先
-    for name in dict_names:
-        if name == title or name in title:
-            return name
-    
-    # 部分一致（短い順にチェックして、長い番組名を優先）
-    sorted_names = sorted(dict_names, key=len, reverse=True)
-    for name in sorted_names:
-        if name in title:
-            return name
-    
+
+# =========================================
+# 番組名正規化・抽出・クラスタリング
+# =========================================
+
+_PUNCT_TRANS = str.maketrans({
+    'ー': '-', '―': '-', '−': '-', '‐': '-', '–': '-', '—': '-',
+    '〜': '~', '～': '~',
+    '・': ' ', '　': ' ',
+    '「': '"', '」': '"', '『': '"', '』': '"',
+    '【': '[', '】': ']',
+})
+
+_GUEST_DELIM_RE = re.compile(r'[▽▼★☆◆◇※]')
+_BROADCAST_FLAG_RE = re.compile(r'[\[［][^\]］]{1,8}[\]］]')
+
+# 連続ドラマ等の放送枠名パターン（NFKC正規化後の文字列に対して照合）
+_DRAMA_SLOT_NAME_RE = re.compile(
+    r'^(?:'
+    r'(?:月|火|水|木|金|土|日)曜(?:劇場|ドラマ|ナイトドラマ|時代ドラマ)'
+    r'|(?:月|火|水|木|金|土|日)ドラ(?:★[^\s「『]*)?'
+    r'|月[0-9](?:ドラマ)?'
+    r'|ドラマ(?:[0-9]+|イズム|特区|シャワー|next|deep|プレミア[0-9]*|l|ストリーム|チューズ!?|プラス)'
+    r'|(?:大河|特集|プレミアム|夜|よるおび|bs時代|土曜時代|連続|深夜)ドラマ'
+    r'|夜ドラ'
+    r'|オシドラサタデー'
+    r'|連続テレビ小説'
+    r'|bs時代劇'
+    r')$',
+    re.IGNORECASE,
+)
+
+# タイトル先頭の「ドラマ枠名 + 「作品名」/『作品名』」または「ドラマ枠名 + 空白 + 作品名」を検出
+_DRAMA_SLOT_PREFIX_QUOTE_RE = re.compile(
+    r'^([^\s　「『]{2,16})[　\s]*([「『])([^」』]+)[」』]'
+)
+_DRAMA_SLOT_PREFIX_SPACE_RE = re.compile(
+    r'^([^\s　「『]{2,16})[　\s]+(.+)$'
+)
+
+
+def is_drama_slot_name(name: str) -> bool:
+    """文字列が連続ドラマ等の放送枠名（日曜劇場・火曜ドラマ等）かを判定"""
+    if not name:
+        return False
+    norm = unicodedata.normalize('NFKC', name).strip()
+    norm = re.sub(r'\s+', '', norm)
+    return bool(_DRAMA_SLOT_NAME_RE.match(norm))
+
+
+def extract_drama_slot_title(work: str) -> Optional[str]:
+    """タイトル先頭が『ドラマ枠名「作品名」』または『ドラマ枠名 作品名』の場合、作品名部分を返す"""
+    if not work:
+        return None
+    s = work.strip()
+
+    m_quote = _DRAMA_SLOT_PREFIX_QUOTE_RE.match(s)
+    if m_quote:
+        slot_name = m_quote.group(1).strip()
+        inner_title = m_quote.group(3).strip()
+        if is_drama_slot_name(slot_name) and len(inner_title) >= 2:
+            return inner_title
+
+    m_space = _DRAMA_SLOT_PREFIX_SPACE_RE.match(s)
+    if m_space:
+        slot_name = m_space.group(1).strip()
+        rest = m_space.group(2).strip()
+        if is_drama_slot_name(slot_name) and len(rest) >= 2:
+            return rest
+
     return None
 
+
+def normalize_for_match(text: str) -> str:
+    """比較・マッチング用の文字列正規化（NFKC + 放送フラグ除去 + 記号/空白統一 + 小文字化）"""
+    if not text:
+        return ''
+    s = unicodedata.normalize('NFKC', text)
+    s = _BROADCAST_FLAG_RE.sub('', s)
+    s = s.translate(_PUNCT_TRANS)
+    s = re.sub(r'\s+', ' ', s).strip().lower()
+    return s
+
+
 def simple_clean_title(title: str) -> str:
-    """タイトルの基本的なクリーニング（最小限の処理）"""
-    import re
-    
-    # 放送フラグを除去
-    title = re.sub(r'\[.*?\]', '', title)
-    # 前後の空白を除去
-    title = title.strip().strip('　')
-    
-    return title
+    """タイトルの基本的なクリーニング（放送フラグ・前後空白の除去）"""
+    if not title:
+        return ''
+    cleaned = _BROADCAST_FLAG_RE.sub('', title)
+    cleaned = re.sub(r'[　\s]+', ' ', cleaned).strip()
+    return cleaned
+
+
+def split_title_head_and_sub(title: str) -> Tuple[str, str]:
+    """タイトルをゲスト/サブタイトル区切り記号（★▼▽◆等）の前後に分割"""
+    cleaned = simple_clean_title(title)
+    m = _GUEST_DELIM_RE.search(cleaned)
+    if m and m.start() >= 2:
+        head = cleaned[:m.start()].strip()
+        return head, cleaned
+    return cleaned, cleaned
+
+
+def extract_program_name(title: str) -> str:
+    """録画タイトルから番組名本体を抽出（話数・サブタイトル・放送タグを除去）"""
+    if not title:
+        return ''
+
+    original = simple_clean_title(title)
+    work = original
+
+    # 1. 放送情報タグを除去: 【再】【新】【無料】など、および (再)(終)(新) 等
+    work = re.sub(r'[　\s]*【[^】]*】[　\s]*', ' ', work)
+    work = re.sub(r'[　\s]*[（(](?:再|終|新|字|解|デ|二|多|無|無料|生|初|アンコール|吹替|字幕)[）)][　\s]*', ' ', work)
+    work = work.strip()
+
+    # 1.5. 連続ドラマ枠プレフィックス（日曜劇場「ＶＩＶＡＮＴ」、火曜ドラマ「…」等）から作品名を抽出
+    slot_title = extract_drama_slot_title(work)
+    if slot_title:
+        work = slot_title
+
+    # 2. ゲスト・コーナー・サブタイトル区切り記号とそれ以降を除去
+    m_delim = re.search(r'[▽▼★☆◆◇※]', work)
+    if m_delim and m_delim.start() >= 2:
+        work = work[:m_delim.start()]
+
+    # 「～」/「〜」・スラッシュ以降のサブタイトルを除去（先頭2文字以上ある場合のみ）
+    m_wave = re.search(r'[～〜]', work)
+    if m_wave and m_wave.start() >= 2:
+        work = work[:m_wave.start()]
+
+    m_slash = re.search(r'[／/]', work)
+    if m_slash and m_slash.start() >= 2:
+        work = work[:m_slash.start()]
+
+    # 3. エピソード番号とそれに続くサブタイトルを除去
+    ep_patterns = [
+        r'[　\s]*第[0-9０-９一二三四五六七八九十]+(?:話|回|弾|夜|章|部).*$',
+        r'[　\s]*[0-9０-９]+話.*$',
+        r'[　\s]*[#＃♯][0-9０-９]+.*$',
+        r'[　\s]*[Ee]pisode[　\s]*[0-9０-９]+.*$',
+        r'[　\s]*[Ss]core[　\s]*[0-9０-９]+.*$',
+        r'[　\s]*[（(][0-9０-９]+[）)].*$',
+    ]
+    for pat in ep_patterns:
+        candidate = re.sub(pat, '', work).strip()
+        if len(candidate) >= 2:
+            work = candidate
+
+    # 4. 番組名後ろの「サブタイトル」除去（先頭3文字以上残る場合のみ。例: 日曜劇場「御上先生」は4文字だが残す）
+    m_quote = re.search(r'[　\s]+[「『].*$', work)
+    if m_quote and m_quote.start() >= 3:
+        work = work[:m_quote.start()]
+    else:
+        m_tail_quote = re.search(r'[「『][^」』]*[」』][　\s]*$', work)
+        if m_tail_quote and m_tail_quote.start() >= 5:
+            work = work[:m_tail_quote.start()]
+
+    # 5. 感嘆符・疑問符のあとに長いサブタイトルが続く場合は記号の直後で切る
+    work = re.sub(r'([！!？?])[　\s]*[^　\s]{4,}$', r'\1', work)
+
+    # 6. シーズン・スペシャル・最終回・日付などの末尾補足表現を除去（本体が残る場合のみ）
+    suffix_patterns = [
+        r'[　\s]*(?:最終回|最終話)$',
+        r'[　\s]*(?:新春|年末|年始|拡大|超特大|特大|緊急|豪華)?(?:スペシャル|ＳＰ|SP)$',
+        r'[　\s]*(?:[Ss]eason|シーズン)[　\s]*[0-9０-９]+$',
+        r'[　\s]*[0-9０-９]{4}年.*$',
+        r'[　\s]*[0-9０-９]{1,2}月[0-9０-９]{1,2}日.*$',
+    ]
+    for pat in suffix_patterns:
+        candidate = re.sub(pat, '', work).strip()
+        if len(candidate) >= 2:
+            work = candidate
+
+    # 7. 未閉鎖の鍵括弧・末尾の孤立記号と空白を整理
+    for open_ch, close_ch in (('「', '」'), ('『', '』'), ('(', ')'), ('（', '）')):
+        if open_ch in work and close_ch not in work[work.rfind(open_ch):]:
+            candidate = work[:work.rfind(open_ch)].strip()
+            if len(candidate) >= 2:
+                work = candidate
+
+    work = re.sub(r'[　\s]+', ' ', work).strip()
+    work = re.sub(r'[・：:\-－、,]+$', '', work).strip()
+
+    if len(work) < 2:
+        return original
+    return work
+
+
+def find_program_name_in_dict(title: str, dict_entries: List[Dict[str, Any]]) -> Optional[str]:
+    """タイトルからユーザー辞書の番組名を検索
+
+    優先順位:
+      1. 正規化後の完全一致（フルタイトル / タイトル前半 / 抽出タイトル）
+      2. タイトル前半（★▼▽等より前）での最長一致（先頭一致・長い語・前方出現を優先）
+      3. タイトル全体でのフォールバック一致（ゲスト誤爆防止のため 6文字以上のみ）
+    """
+    if not title or not dict_entries:
+        return None
+
+    head, full_cleaned = split_title_head_and_sub(title)
+    extracted = extract_program_name(title)
+
+    norm_full = normalize_for_match(full_cleaned)
+    norm_head = normalize_for_match(head)
+    norm_ext = normalize_for_match(extracted)
+
+    # 候補 (norm_key, canonical_name) を長い順に構築
+    candidates: List[Tuple[str, str]] = []
+    for entry in dict_entries:
+        canonical = entry['program_name']
+        keys = [canonical] + list(entry.get('aliases', []))
+        for key in keys:
+            norm_key = normalize_for_match(key)
+            if norm_key:
+                candidates.append((norm_key, canonical))
+
+    # 長いキーを優先
+    candidates.sort(key=lambda x: len(x[0]), reverse=True)
+
+    # 1. 完全一致を最優先
+    for norm_key, canonical in candidates:
+        if norm_key == norm_full or norm_key == norm_head or norm_key == norm_ext:
+            return canonical
+
+    # 2. タイトル前半（★▼▽等より前）で部分一致を検索
+    head_matches: List[Tuple[int, int, int, str]] = []
+    for norm_key, canonical in candidates:
+        pos = norm_head.find(norm_key)
+        if pos != -1:
+            is_prefix = 1 if pos == 0 else 0
+            # (先頭一致か, キー長, -出現位置) の降順で最高スコアを選ぶ
+            head_matches.append((is_prefix, len(norm_key), -pos, canonical))
+
+    if head_matches:
+        head_matches.sort(reverse=True)
+        return head_matches[0][3]
+
+    # 3. フォールバック: タイトル全体で 6文字以上の長い番組名のみチェック（短い出演者名の誤爆を防ぐ）
+    for norm_key, canonical in candidates:
+        if len(norm_key) >= 6 and norm_key in norm_full:
+            return canonical
+
+    return None
+
 
 def calculate_similarity(str1: str, str2: str) -> float:
     """2つの文字列の類似度を計算（0.0～1.0）"""
-    from difflib import SequenceMatcher
     return SequenceMatcher(None, str1, str2).ratio()
 
-def group_by_similarity(titles: list, threshold: float = 0.8) -> dict:
-    """類似度に基づいてタイトルをグループ化"""
-    groups = {}
-    processed = set()
-    
-    for i, title1 in enumerate(titles):
-        if title1 in processed:
+
+def longest_common_prefix(str1: str, str2: str) -> str:
+    """2つの文字列の最長共通接頭辞（LCP）を返す"""
+    limit = min(len(str1), len(str2))
+    idx = 0
+    while idx < limit and str1[idx] == str2[idx]:
+        idx += 1
+    return str1[:idx]
+
+
+def clean_lcp_boundary(prefix: str, full_a: str, full_b: str) -> str:
+    """共通接頭辞が不自然な位置（英単語や数字の途中、開き括弧など）で切れないよう調整"""
+    if not prefix:
+        return ''
+
+    # 英数字の途中で切れている場合は単語境界まで戻す
+    last_ch = prefix[-1]
+    next_a = full_a[len(prefix)] if len(full_a) > len(prefix) else ''
+    next_b = full_b[len(prefix)] if len(full_b) > len(prefix) else ''
+    if re.match(r'[a-z0-9]', last_ch) and (re.match(r'[a-z0-9]', next_a) or re.match(r'[a-z0-9]', next_b)):
+        trimmed = re.sub(r'[a-z0-9]+$', '', prefix)
+        if len(trimmed.strip()) >= 4:
+            prefix = trimmed
+
+    # 末尾の開き括弧や区切り記号・空白を除去
+    prefix = re.sub(r'[\s・：:\-、,「『(（\[]+$', '', prefix).strip()
+    return prefix
+
+
+def pick_readable_prefix(titles: List[str], norm_prefix: str) -> str:
+    """正規化済み接頭辞に対応する、元のタイトル表記（大文字小文字等を保持）を取り出す"""
+    if not titles or not norm_prefix:
+        return norm_prefix
+
+    # 最も短い代表タイトルから対応する先頭部分を切り出す
+    shortest = min(titles, key=len)
+    if normalize_for_match(shortest) == norm_prefix:
+        return shortest
+
+    # 先頭から1文字ずつ伸ばし、正規化結果が norm_prefix に達した位置を採用
+    for end in range(1, len(shortest) + 1):
+        cand = shortest[:end].strip()
+        if normalize_for_match(cand) == norm_prefix:
+            return re.sub(r'[\s・：:\-－、,「『(（\[]+$', '', cand).strip() or cand
+
+    return shortest
+
+
+def cluster_unmatched_records(
+    items: List[Dict[str, Any]],
+    matched_by_label: str = 'similarity',
+    min_lcp_len: int = 4,
+    similarity_threshold: float = 0.78,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """未分類レコードを『抽出名一致 → 共通接頭辞(LCP) → 類似度/部分一致』でクラスタリング"""
+    if not items:
+        return {}
+
+    # 1. 抽出した番組名の正規化文字列で初期バケット作成
+    buckets: Dict[str, Dict[str, Any]] = {}
+    for item in items:
+        extracted = item['extracted']
+        norm_ext = item['norm_extracted']
+        key = norm_ext or normalize_for_match(item['record']['original_title']) or item['record']['original_title']
+        if key not in buckets:
+            buckets[key] = {
+                'norm_key': key,
+                'display_titles': [],
+                'records': [],
+            }
+        buckets[key]['display_titles'].append(extracted)
+        buckets[key]['records'].append(item['record'])
+
+    # 2. 正規化キーを辞書順ソートし、隣接クラスタ同士を共通接頭辞（LCP）で統合
+    sorted_keys = sorted(buckets.keys())
+    clusters: List[Dict[str, Any]] = []
+
+    for key in sorted_keys:
+        bucket = buckets[key]
+        if not clusters:
+            clusters.append({
+                'norm_rep': key,
+                'display_titles': list(bucket['display_titles']),
+                'records': list(bucket['records']),
+            })
             continue
-        
-        # このタイトルを代表とする新しいグループを作成
-        group_key = title1
-        groups[group_key] = [title1]
-        processed.add(title1)
-        
-        # 他のタイトルと比較
-        for j, title2 in enumerate(titles):
-            if i != j and title2 not in processed:
-                similarity = calculate_similarity(title1, title2)
-                if similarity >= threshold:
-                    groups[group_key].append(title2)
-                    processed.add(title2)
-    
-    return groups
 
-def extract_program_name(title: str) -> str:
-    """録画タイトルから番組名本体を抽出"""
-    import re
-    
-    # 元のタイトルを保存
-    original = title
-    
-    # 1. 放送フラグを除去: [字], [解], [デ], [SS], [二], [多], [新], [終] など
-    title = re.sub(r'\[.*?\]', '', title)
-    
-    # 2. 特定のパターンを除去
-    # エピソード番号と続くサブタイトル: 第〇話「...」, 第〇回「...」, 〇話「...」, score〇「...」, （〇）...
-    title = re.sub(r'[　\s]*第[0-9０-９]+話[　\s]*[「『].*?[」』]', '', title)
-    title = re.sub(r'[　\s]*第[0-9０-９]+回[　\s]*[「『].*?[」』]', '', title)
-    title = re.sub(r'[　\s]*[0-9０-９]+話[　\s]*[「『].*?[」』]', '', title)
-    title = re.sub(r'[　\s]*[Ss]core[　\s]*[0-9０-９]+[　\s]*[「『].*?[」』]', '', title)
-    # 括弧付きエピソード番号とその後: （７）ラトビア... → 削除
-    title = re.sub(r'[　\s]*[（(][0-9０-９]+[）)][　\s]*.*$', '', title)
-    
-    # エピソード番号のみの場合: 第〇話, 第〇回, 〇話, #〇, score〇
-    title = re.sub(r'[　\s]*第[0-9０-９]+話[　\s]*', '', title)
-    title = re.sub(r'[　\s]*第[0-9０-９]+回[　\s]*', '', title)
-    title = re.sub(r'[　\s]*[0-9０-９]+話[　\s]*', '', title)
-    title = re.sub(r'[　\s]*[#＃][0-9０-９]+[　\s]*', '', title)
-    title = re.sub(r'[　\s]*[Ss]core[　\s]*[0-9０-９]+[　\s]*', '', title)
-    title = re.sub(r'[　\s]*\([0-9０-９]+\)[　\s]*', '', title)
-    
-    # Episode表記: Episode 〇, Episode〇
-    title = re.sub(r'[　\s]*[Ee]pisode[　\s]*[0-9０-９]+[　\s]*[-\-－][　\s]*[a-zA-Z]+[　\s]*[-\-－][　\s]*', '', title)
-    title = re.sub(r'[　\s]*[Ee]pisode[　\s]*[0-9０-９]+[　\s]*', '', title)
-    
-    # 3. 最終回・特殊回の表記を除去
-    title = re.sub(r'[　\s]*最終回[　\s]*', '', title)
-    title = re.sub(r'[　\s]*最終話[　\s]*', '', title)
-    title = re.sub(r'[　\s]*終[　\s]*', '', title)
-    title = re.sub(r'[　\s]*新[　\s]*', '', title)
-    
-    # 4. シーズン情報を除去: Season〇, シーズン〇
-    title = re.sub(r'[　\s]*[Ss]eason[　\s]*[0-9０-９]+[　\s]*', '', title)
-    title = re.sub(r'[　\s]*シーズン[　\s]*[0-9０-９]+[　\s]*', '', title)
-    
-    # 5. 括弧内の補足情報を除去（ただし番組名の一部でない場合）
-    # 【...】は基本的に除去
-    title = re.sub(r'[　\s]*【[^】]*】[　\s]*', '', title)
-    # (再), (終), (新) などの放送情報
-    title = re.sub(r'[　\s]*[（(][再終新][）)][　\s]*', '', title)
-    
-    # 6. サブタイトル区切り記号とその後の内容を除去
-    # ▽, ▼などのサブタイトル記号とその後を除去
-    title = re.sub(r'[　\s]*[▽▼][　\s]*.*$', '', title)
-    # 「～」で始まるサブタイトルを除去
-    title = re.sub(r'[　\s]*～.*$', '', title)
-    # スラッシュで区切られたサブタイトル: ／サブタイトル
-    title = re.sub(r'[　\s]*[／/][　\s]*.*$', '', title)
-    # 全角数字の後にスペースなしで続くひらがなカタカナを除去（例: ５ソロ気球）
-    title = re.sub(r'([０-９])[ぁ-んァ-ヶー]+.*$', r'\1', title)
-    # 鍵括弧内のサブタイトル（番組名の最後にある場合）
-    title = re.sub(r'[　\s]*[「『][^」』]*[」』][　\s]*$', '', title)
-    # 番組名後の「...」形式のサブタイトル（「　「」で始まる、またはスペースなしで「が続く）
-    title = re.sub(r'[　\s]+[「『].*$', '', title)
-    title = re.sub(r'[」』][「『].*$', lambda m: m.group(0)[0], title)  # 」「... → 」
-    # 複数の連続した感嘆符や疑問符の後の補足説明を除去
-    title = re.sub(r'[！!？?]{2,}.*$', '', title)
-    # 「？」」や「！」」の後の説明文を除去（5文字以上続く場合）
-    title = re.sub(r'([」』])[　\s]*[^　\s]{5,}$', r'\1', title)
-    
-    # 7. よくある補足表現を除去
-    title = re.sub(r'[　\s]*スペシャル[　\s]*', '', title)
-    title = re.sub(r'[　\s]*ＳＰ[　\s]*', '', title)
-    title = re.sub(r'[　\s]*SP[　\s]*', '', title)
-    
-    # 7. 前後の空白と特殊記号を除去
-    title = title.strip()
-    title = title.strip('　')
-    # 末尾の特殊記号を除去（◆、★、☆など）
-    title = re.sub(r'[◆★☆◇◎●○■□▲△▼▽※]+[　\s]*$', '', title)
-    # 末尾の感嘆符・疑問符の後のサブタイトルを除去
-    title = re.sub(r'[！!][　\s]*[^　\s]{5,}$', '!', title)
-    title = re.sub(r'[？?][　\s]*[^　\s]{5,}$', '?', title)
-    # 末尾に鍵括弧が閉じていない場合、そこから後を除去
-    if '「' in title and '」' not in title[title.rfind('「'):]:
-        title = title[:title.rfind('「')]
-    if '『' in title and '』' not in title[title.rfind('『'):]:
-        title = title[:title.rfind('『')]
-    
-    # 再度前後の空白を除去
-    title = title.strip()
-    title = title.strip('　')
-    
-    # 8. 空文字列になった場合は元のタイトルを返す
-    if not title:
-        return original.strip()
-    
-    return title
+        prev = clusters[-1]
+        raw_lcp = longest_common_prefix(prev['norm_rep'], key)
+        lcp = clean_lcp_boundary(raw_lcp, prev['norm_rep'], key)
+        shorter_len = min(len(prev['norm_rep']), len(key))
 
-@app.route('/api/analyze/keywords', methods=['GET'])
-def analyze_keywords():
-    """録画タイトルから番組名を抽出して分析（ユーザー辞書+類似度）"""
-    try:
-        import re
-        from collections import Counter, defaultdict
-        
-        # 1. ユーザー辞書を読み込む
-        dict_program_names = load_user_dictionary()
-        print(f"[INFO] ユーザー辞書から {len(dict_program_names)} 件の番組名を読み込みました")
-        
-        # すべての録画データを取得（最大1000件）
-        api_url = f"{config['epgstation_url']}/api/recorded"
+        # 4文字以上かつ短い方の40%以上、または5文字以上の共通接頭辞があれば同一番組とみなす
+        if len(lcp) >= min_lcp_len and (len(lcp) >= 5 or (shorter_len > 0 and len(lcp) / shorter_len >= 0.4)):
+            prev['norm_rep'] = lcp
+            prev['display_titles'].extend(bucket['display_titles'])
+            prev['records'].extend(bucket['records'])
+        else:
+            clusters.append({
+                'norm_rep': key,
+                'display_titles': list(bucket['display_titles']),
+                'records': list(bucket['records']),
+            })
+
+    # 3. 補完: 残ったクラスタ同士で高い類似度または包含関係（例: 'アニメ ○○' と '○○'）があれば統合
+    merged_clusters: List[Dict[str, Any]] = []
+    for cluster in sorted(clusters, key=lambda c: len(c['norm_rep'])):
+        merged = False
+        rep_a = cluster['norm_rep']
+        for existing in merged_clusters:
+            rep_b = existing['norm_rep']
+            if not rep_a or not rep_b:
+                continue
+            # 短い方が5文字以上で長い方に含まれる、または全体類似度が閾値以上
+            is_contained = len(rep_b) >= 5 and rep_b in rep_a
+            sim = calculate_similarity(rep_a, rep_b)
+            if is_contained or sim >= similarity_threshold:
+                existing['display_titles'].extend(cluster['display_titles'])
+                existing['records'].extend(cluster['records'])
+                # より短く汎用的な代表名を維持
+                if len(rep_a) < len(rep_b):
+                    existing['norm_rep'] = rep_a
+                merged = True
+                break
+        if not merged:
+            merged_clusters.append(cluster)
+
+    # 4. 表示用の代表番組名を決定して辞書化
+    result: Dict[str, List[Dict[str, Any]]] = {}
+    for cluster in merged_clusters:
+        program_name = pick_readable_prefix(cluster['display_titles'], cluster['norm_rep'])
+        if not program_name:
+            program_name = cluster['display_titles'][0]
+        recs = []
+        for rec in cluster['records']:
+            rec_copy = dict(rec)
+            rec_copy['matched_by'] = matched_by_label
+            recs.append(rec_copy)
+        if program_name in result:
+            result[program_name].extend(recs)
+        else:
+            result[program_name] = recs
+
+    return result
+
+
+def fetch_all_recorded_for_analysis() -> List[Dict[str, Any]]:
+    """EPGStation から全録画データをページングで取得（1,000件上限なし）"""
+    api_url = f"{config['epgstation_url']}/api/recorded"
+    all_records: List[Dict[str, Any]] = []
+    offset = 0
+    page_size = 500
+    max_records = 20000
+
+    while len(all_records) < max_records:
         params = {
             'isHalfWidth': 'false',
-            'offset': 0,
-            'limit': 1000
+            'offset': offset,
+            'limit': page_size,
         }
-        
         response = requests.get(api_url, params=params, timeout=30)
         response.raise_for_status()
         data = response.json()
-        
-        records = data.get('records', [])
-        
+
+        batch = data.get('records', [])
+        total = data.get('total', 0)
+        if not batch:
+            break
+
+        all_records.extend(batch)
+        offset += len(batch)
+
+        if len(batch) < page_size or (total and len(all_records) >= total):
+            break
+
+    return all_records
+
+
+def fetch_epgstation_rules() -> Dict[int, str]:
+    """EPGStation の予約ルール一覧から ruleId -> 検索キーワード マップを取得（失敗時は空辞書）"""
+    rules_map: Dict[int, str] = {}
+    try:
+        api_url = f"{config['epgstation_url']}/api/rules"
+        offset = 0
+        page_size = 500
+        max_rules = 5000
+
+        while len(rules_map) < max_rules:
+            resp = requests.get(api_url, params={'offset': offset, 'limit': page_size}, timeout=10)
+            resp.raise_for_status()
+            data = resp.json()
+            rules = data.get('rules', []) if isinstance(data, dict) else []
+            total = data.get('total', 0) if isinstance(data, dict) else 0
+            if not rules:
+                break
+
+            for rule in rules:
+                rule_id = rule.get('id')
+                search_opt = rule.get('searchOption') or {}
+                keyword = (search_opt.get('keyword') or '').strip()
+                if rule_id is not None and keyword:
+                    rules_map[rule_id] = keyword
+
+            offset += len(rules)
+            if len(rules) < page_size or (total and offset >= total):
+                break
+    except Exception as e:
+        print(f"[INFO] EPGStation ルール一覧の取得をスキップしました: {e}")
+
+    return rules_map
+
+
+def extract_quoted_title_after_prefix(title: str, prefix: str) -> Optional[str]:
+    """タイトル内の『prefix「作品名」』または『prefix『作品名』』から作品名を抽出"""
+    if not title or not prefix:
+        return None
+    cleaned = simple_clean_title(title)
+    cleaned = re.sub(r'[　\s]*【[^】]*】[　\s]*', ' ', cleaned).strip()
+    # 全角・半角の揺れを許容するため、文字単位でNFKC対応の単純照合を行う
+    norm_prefix = normalize_for_match(prefix)
+    if not norm_prefix:
+        return None
+    for m in re.finditer(r'([「『])([^」』]+)[」』]', cleaned):
+        before = cleaned[:m.start()].strip()
+        if normalize_for_match(before).endswith(norm_prefix):
+            inner = m.group(2).strip()
+            if len(inner) >= 2:
+                return inner
+    return None
+
+
+def is_series_slot_rule(rule_kw: str, bucket_items: List[Dict[str, Any]]) -> bool:
+    """予約ルールが複数作品を内包する放送枠（日曜劇場・ドラマ枠等）かを判定"""
+    if not rule_kw:
+        return False
+    if is_drama_slot_name(rule_kw):
+        return True
+
+    # 未知の枠名であっても、『ルール名「作品名」』形式で同一作品が複数話続くシリーズが主体なら枠ルールとみなす
+    quoted_counts: Dict[str, int] = {}
+    total_quoted = 0
+    for obj in bucket_items:
+        inner = extract_quoted_title_after_prefix(obj['record']['original_title'], rule_kw)
+        if inner:
+            total_quoted += 1
+            key = normalize_for_match(inner)
+            if key:
+                quoted_counts[key] = quoted_counts.get(key, 0) + 1
+
+    if total_quoted < 3 or not quoted_counts:
+        return False
+
+    has_series = any(cnt >= 3 for cnt in quoted_counts.values())
+    multi_records = sum(cnt for cnt in quoted_counts.values() if cnt >= 2)
+    return has_series and (multi_records / total_quoted) >= 0.5
+
+
+def is_clean_rule_keyword(keyword: str) -> bool:
+    """予約ルールキーワードが番組名としてそのまま使える単純な文字列か判定"""
+    if not keyword:
+        return False
+    # 正規表現や複数語OR/NOT検索っぽいものは除外
+    if re.search(r'[|.*^$?+()\[\]\\]', keyword):
+        return False
+    norm = normalize_for_match(keyword)
+    if len(norm) < 2:
+        return False
+    return True
+
+
+@app.route('/api/analyze/keywords', methods=['GET'])
+def analyze_keywords():
+    """録画タイトルから番組名を抽出して分析（ユーザー辞書 + EPGStationルール + LCP/類似度）"""
+    try:
+        # 1. ユーザー辞書を読み込む（エイリアス対応）
+        dict_entries = load_user_dictionary_entries()
+        print(f"[INFO] ユーザー辞書から {len(dict_entries)} 件のエントリを読み込みました")
+
+        # 2. 全録画データをページングで取得
+        records = fetch_all_recorded_for_analysis()
         if not records:
             return jsonify({
                 'status': 'success',
@@ -1401,104 +1868,165 @@ def analyze_keywords():
                 'unique_programs': 0,
                 'programs': [],
                 'dict_matched': 0,
-                'similarity_matched': 0
+                'rule_matched': 0,
+                'similarity_matched': 0,
             })
-        
-        # 3. 各録画に番組名を割り当て
-        program_assignments = {}  # {program_name: [record1, record2, ...]}
-        unmatched_titles = []     # ユーザー辞書にマッチしなかったタイトル
-        
+
+        # 3. EPGStation の予約ルールキーワードを取得（失敗しても処理継続）
+        rules_map = fetch_epgstation_rules()
+        print(f"[INFO] EPGStation ルール {len(rules_map)} 件を取得しました")
+
+        # 4. 段階的マッチング
+        # {norm_program_name: {'program_name': str, 'match_method': str, 'records': [...]}}
+        merged_groups: Dict[str, Dict[str, Any]] = {}
+        method_priority = {'user_dict': 3, 'rule': 2, 'similarity': 1}
+
+        def add_to_group(program_name: str, match_method: str, rec: Dict[str, Any]) -> None:
+            norm_key = normalize_for_match(program_name) or program_name
+            if norm_key not in merged_groups:
+                merged_groups[norm_key] = {
+                    'program_name': program_name,
+                    'match_method': match_method,
+                    'records': [],
+                }
+            else:
+                # 優先度が高いマッチ方法があれば表示名・種別を昇格
+                cur_prio = method_priority.get(merged_groups[norm_key]['match_method'], 0)
+                new_prio = method_priority.get(match_method, 0)
+                if new_prio > cur_prio:
+                    merged_groups[norm_key]['program_name'] = program_name
+                    merged_groups[norm_key]['match_method'] = match_method
+            merged_groups[norm_key]['records'].append(rec)
+
+        rule_buckets: Dict[int, List[Dict[str, Any]]] = {}
+        general_unmatched: List[Dict[str, Any]] = []
+
         for item in records:
             original_title = item.get('name', '')
             if not original_title:
                 continue
-            
-            cleaned_title = simple_clean_title(original_title)
-            
-            # 3-1. ユーザー辞書でマッチングを試みる
-            matched_name = find_program_name_in_dict(cleaned_title, dict_program_names)
-            
+
+            rec_meta = {
+                'id': item.get('id'),
+                'original_title': original_title,
+                'startAt': item.get('startAt') or 0,
+                'ruleId': item.get('ruleId'),
+            }
+
+            # 4-1. ユーザー辞書マッチング（最長一致・NFKC・前半優先・エイリアス）
+            matched_name = find_program_name_in_dict(original_title, dict_entries)
             if matched_name:
-                # ユーザー辞書にマッチした
-                if matched_name not in program_assignments:
-                    program_assignments[matched_name] = []
-                program_assignments[matched_name].append({
-                    'id': item.get('id'),
-                    'original_title': original_title,
-                    'startAt': item.get('startAt'),
-                    'matched_by': 'user_dict'
-                })
+                add_to_group(matched_name, 'user_dict', {**rec_meta, 'matched_by': 'user_dict'})
+                continue
+
+            extracted = extract_program_name(original_title)
+            head, _ = split_title_head_and_sub(original_title)
+            unmatched_obj = {
+                'extracted': extracted,
+                'norm_extracted': normalize_for_match(extracted),
+                'norm_head': normalize_for_match(head),
+                'record': rec_meta,
+            }
+
+            rule_id = item.get('ruleId')
+            if rule_id is not None:
+                rule_buckets.setdefault(rule_id, []).append(unmatched_obj)
             else:
-                # マッチしなかった → 類似度グループ化の対象
-                unmatched_titles.append({
-                    'cleaned': cleaned_title,
-                    'record': {
-                        'id': item.get('id'),
-                        'original_title': original_title,
-                        'startAt': item.get('startAt'),
-                        'matched_by': 'similarity'
-                    }
-                })
-        
-        # 4. マッチしなかったタイトルを類似度でグループ化
-        if unmatched_titles:
-            # クリーンなタイトルのリストを作成
-            cleaned_title_list = [item['cleaned'] for item in unmatched_titles]
-            
-            # 類似度でグループ化（閾値0.8）
-            similarity_groups = group_by_similarity(cleaned_title_list, threshold=0.8)
-            
-            # グループごとに処理
-            for group_key, similar_titles in similarity_groups.items():
-                # このグループの代表番組名として、group_keyを使用
-                program_name = group_key
-                
-                # このグループに属する録画を追加
-                for unmatched_item in unmatched_titles:
-                    if unmatched_item['cleaned'] in similar_titles:
-                        if program_name not in program_assignments:
-                            program_assignments[program_name] = []
-                        program_assignments[program_name].append(unmatched_item['record'])
-        
+                general_unmatched.append(unmatched_obj)
+
+        # 4-2. EPGStation 予約ルール（ruleId）によるマッチング・グルーピング
+        for rule_id, bucket_items in rule_buckets.items():
+            rule_kw = rules_map.get(rule_id, '')
+            remaining_in_rule: List[Dict[str, Any]] = []
+
+            if is_clean_rule_keyword(rule_kw) and not is_series_slot_rule(rule_kw, bucket_items):
+                norm_kw = normalize_for_match(rule_kw)
+                clean_kw = simple_clean_title(rule_kw)
+                for obj in bucket_items:
+                    # タイトル前半にルールキーワードが含まれていれば番組名ルールとみなす
+                    if norm_kw in obj['norm_head']:
+                        add_to_group(clean_kw, 'rule', {**obj['record'], 'matched_by': 'rule'})
+                    else:
+                        remaining_in_rule.append(obj)
+            elif is_clean_rule_keyword(rule_kw) and is_series_slot_rule(rule_kw, bucket_items):
+                # ドラマ枠ルール（日曜劇場など）は枠名でまとめず、個別の作品名ごとに細分化する
+                for obj in bucket_items:
+                    if not is_drama_slot_name(rule_kw):
+                        inner = extract_quoted_title_after_prefix(obj['record']['original_title'], rule_kw)
+                        if inner:
+                            ext = extract_program_name(inner)
+                            obj = {
+                                **obj,
+                                'extracted': ext,
+                                'norm_extracted': normalize_for_match(ext),
+                            }
+                    remaining_in_rule.append(obj)
+            else:
+                remaining_in_rule = bucket_items
+
+            # 同一ルール内で2件以上残った場合、共通接頭辞でまとまる組だけルールマッチとして確定
+            if len(remaining_in_rule) >= 2:
+                sub_clusters = cluster_unmatched_records(remaining_in_rule, matched_by_label='rule')
+                for prog_name, recs in sub_clusters.items():
+                    if len(recs) >= 2:
+                        for rec in recs:
+                            add_to_group(prog_name, 'rule', rec)
+                    else:
+                        # 1件だけの孤立レコードは一般クラスタリングへ回す（出演者ルール誤統合防止）
+                        rec = recs[0]
+                        ext = extract_program_name(rec['original_title'])
+                        head, _ = split_title_head_and_sub(rec['original_title'])
+                        general_unmatched.append({
+                            'extracted': ext,
+                            'norm_extracted': normalize_for_match(ext),
+                            'norm_head': normalize_for_match(head),
+                            'record': rec,
+                        })
+            elif remaining_in_rule:
+                general_unmatched.extend(remaining_in_rule)
+
+        # 4-3. 未一致タイトルを『抽出名一致 → 共通接頭辞(LCP) → 類似度』でグルーピング
+        if general_unmatched:
+            auto_clusters = cluster_unmatched_records(general_unmatched, matched_by_label='similarity')
+            for prog_name, recs in auto_clusters.items():
+                for rec in recs:
+                    add_to_group(prog_name, 'similarity', rec)
+
         # 5. 結果を整形
         result = []
-        for program_name, records_list in program_assignments.items():
-            # マッチング方法を確認
-            match_method = records_list[0]['matched_by'] if records_list else 'unknown'
-            
-            # 最新5件を取得
-            sample_records = sorted(records_list, key=lambda x: x['startAt'], reverse=True)[:5]
+        for group in merged_groups.values():
+            records_list = group['records']
+            sample_records = sorted(records_list, key=lambda x: x.get('startAt', 0), reverse=True)[:5]
             sample_records_formatted = [
                 {
                     'id': rec['id'],
-                    'original_title': rec['original_title']
+                    'original_title': rec['original_title'],
                 }
                 for rec in sample_records
             ]
-            
             result.append({
-                'program_name': program_name,
+                'program_name': group['program_name'],
                 'count': len(records_list),
-                'match_method': match_method,
-                'sample_records': sample_records_formatted
+                'match_method': group['match_method'],
+                'sample_records': sample_records_formatted,
             })
-        
-        # カウント順にソート
+
         result.sort(key=lambda x: x['count'], reverse=True)
-        
-        # 統計情報を計算
+
         dict_matched_count = sum(1 for p in result if p['match_method'] == 'user_dict')
+        rule_matched_count = sum(1 for p in result if p['match_method'] == 'rule')
         similarity_matched_count = sum(1 for p in result if p['match_method'] == 'similarity')
-        
+
         return jsonify({
             'status': 'success',
             'total_records': len(records),
             'unique_programs': len(result),
             'programs': result,
             'dict_matched': dict_matched_count,
-            'similarity_matched': similarity_matched_count
+            'rule_matched': rule_matched_count,
+            'similarity_matched': similarity_matched_count,
         })
-        
+
     except requests.exceptions.RequestException as e:
         return jsonify({
             'status': 'error',

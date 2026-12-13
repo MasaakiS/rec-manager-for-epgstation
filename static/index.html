@@ -540,6 +540,33 @@
             text-align: left;
             font-weight: 600;
             font-size: 0.95em;
+            white-space: nowrap;
+        }
+
+        .recorded-table th.sortable-th {
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.2s ease;
+        }
+
+        .recorded-table th.sortable-th:hover {
+            background-color: rgba(255, 255, 255, 0.16);
+        }
+
+        .recorded-table th.sortable-th.active-sort {
+            background-color: rgba(255, 255, 255, 0.22);
+        }
+
+        .sort-indicator {
+            display: inline-block;
+            margin-left: 6px;
+            font-size: 0.8em;
+            opacity: 0.55;
+            vertical-align: middle;
+        }
+
+        .recorded-table th.sortable-th.active-sort .sort-indicator {
+            opacity: 1;
         }
 
         .recorded-table th.checkbox-col {
@@ -932,6 +959,56 @@
             color: #6c757d;
         }
 
+        .dict-item-aliases {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 6px;
+        }
+
+        .dict-alias-badge {
+            background: #e9f5ee;
+            color: #1e7e34;
+            border: 1px solid #b7e1c6;
+            border-radius: 12px;
+            padding: 2px 9px;
+            font-size: 0.8em;
+            font-weight: 500;
+        }
+
+        .dict-item-actions {
+            display: flex;
+            gap: 8px;
+            flex-shrink: 0;
+            margin-left: 12px;
+        }
+
+        .dict-item-edit {
+            background: #17a2b8;
+            color: white;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .dict-item-edit:hover {
+            background: #138496;
+        }
+
+        .dict-form-hint {
+            font-size: 0.82em;
+            color: #6c757d;
+            margin-top: 4px;
+        }
+
+        .dict-form-actions {
+            display: flex;
+            gap: 10px;
+        }
+
         .dict-item-delete {
             background: #dc3545;
             color: white;
@@ -1044,9 +1121,16 @@
                     <option value="date-asc">録画日時（古い順）</option>
                     <option value="name-asc">番組名（昇順）</option>
                     <option value="name-desc">番組名（降順）</option>
+                    <option value="channel-asc">チャンネル（昇順）</option>
+                    <option value="channel-desc">チャンネル（降順）</option>
+                    <option value="duration-desc">時間（長い順）</option>
+                    <option value="duration-asc">時間（短い順）</option>
                     <option value="size-desc">サイズ（大きい順）</option>
                     <option value="size-asc">サイズ（小さい順）</option>
-                    <option value="channel-asc">チャンネル（昇順）</option>
+                    <option value="format-asc">形式（昇順）</option>
+                    <option value="format-desc">形式（降順）</option>
+                    <option value="status-desc">状態（保護・処理中優先）</option>
+                    <option value="status-asc">状態（通常優先）</option>
                 </select>
             </div>
         </div>
@@ -1189,18 +1273,29 @@
             </div>
             <div class="dict-modal-body">
                 <div class="dict-form">
-                    <h3 style="margin-bottom: 15px; color: #212529;">新しいエントリを追加</h3>
+                    <h3 id="dict-form-title" style="margin-bottom: 15px; color: #212529;">新しいエントリを追加</h3>
+                    <input type="hidden" id="dict-edit-original" value="">
                     <div class="dict-form-group">
-                        <label for="dict-program-name">番組名 *</label>
-                        <input type="text" id="dict-program-name" placeholder="例: サザエさん" required>
+                        <label for="dict-program-name">番組名（正規名）*</label>
+                        <input type="text" id="dict-program-name" placeholder="例: べらぼう" required>
+                    </div>
+                    <div class="dict-form-group">
+                        <label for="dict-aliases">別名・エイリアス（オプション）</label>
+                        <input type="text" id="dict-aliases" placeholder="例: 蔦重栄華乃夢噺, べらぼう～蔦重栄華乃夢噺～">
+                        <div class="dict-form-hint">複数ある場合は「、」「,」「|」区切りで入力。別表記の番組を1つに統合して集計・検索できます。</div>
                     </div>
                     <div class="dict-form-group">
                         <label for="dict-description">説明（オプション）</label>
-                        <input type="text" id="dict-description" placeholder="例: 日曜夕方のアニメ">
+                        <input type="text" id="dict-description" placeholder="例: 日曜夜の大河ドラマ">
                     </div>
-                    <button class="btn btn-success" onclick="addDictEntry()" style="width: 100%;">
-                        ➕ 辞書に追加
-                    </button>
+                    <div class="dict-form-actions">
+                        <button class="btn btn-success" id="dict-submit-btn" onclick="saveDictEntry()" style="flex: 1;">
+                            ➕ 辞書に追加
+                        </button>
+                        <button class="btn btn-primary" id="dict-cancel-edit-btn" onclick="resetDictForm()" style="display: none;">
+                            キャンセル
+                        </button>
+                    </div>
                 </div>
                 <div class="dict-list">
                     <h3 style="margin-bottom: 15px; color: #212529;">登録済みエントリ</h3>
