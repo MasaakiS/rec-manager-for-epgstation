@@ -44,10 +44,13 @@ pip install -r requirements.txt
 
 > 依存パッケージは `Flask`、`flask-cors`、`requests`、`PyYAML` のみです（外部形態素解析ライブラリは不要）。
 
-3. 設定ファイルの編集（必要に応じて）
+3. 設定ファイルの作成と編集（必要に応じて）
 ```bash
+cp config.json.example config.json
 nano config.json
 ```
+
+> `config.json` がない場合もデフォルト値（`http://localhost:8888` および `config.yml` 自動検出）で起動し、Web UI から保存すると自動生成されます。`config.json` と `user_dict.csv` は `.gitignore` の対象です。
 
 `config.json` の設定例:
 ```json
@@ -238,10 +241,11 @@ docker compose logs epgstation
 ```text
 RecManager/
 ├── app.py                   # Flask アプリケーション（バックエンド API・番組名分析ロジック）
-├── config.json              # アプリケーション設定ファイル
-├── user_dict.csv            # ユーザー辞書（正規番組名・説明・エイリアス）
+├── config.json.example      # アプリケーション設定ファイルのテンプレート（config.json にコピーして使用）
+├── user_dict.csv.example    # ユーザー辞書のテンプレート（user_dict.csv は Web UI からも自動作成）
 ├── requirements.txt         # Python パッケージ依存関係
 ├── start.sh                 # 起動スクリプト
+├── LICENSE                  # ライセンス（MIT）
 ├── README.md                # このファイル
 └── static/
     ├── index.html           # メイン画面（録画一覧・操作 UI・辞書管理モーダル）

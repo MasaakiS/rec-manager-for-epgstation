@@ -37,8 +37,9 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Config (コミットしたい場合はこの行を削除)
-# config.json
+# Config & Local User Data
+config.json
+user_dict.csv
 
 # Logs
 *.log
