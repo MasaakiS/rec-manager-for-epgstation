@@ -50,7 +50,7 @@ https://github.com/MasaakiS/rec-manager-for-epgstation
 
 ## 必要な環境
 
-- Python 3.8 以上
+- Python 3.12 以上
 - `docker-mirakurun-epgstation`（EPGStation v2 API）がインストール・起動されていること
 
 ## インストール

@@ -5,7 +5,7 @@
 `rec-manager-for-epgstation` is a Flask-based web application for managing recordings from EPGStation (docker-mirakurun-epgstation). It provides a browser-based UI to list, search, delete, encode, and protect TV recordings.
 
 **Key Tech Stack:**
-- Backend: Python 3.7+ with Flask 3.0.0
+- Backend: Python 3.12+ with Flask 3.x
 - Frontend: Vanilla JavaScript with HLS.js and mpegts.js for video playback
 - Video Formats: HLS streams and MPEG-TS support
 - Text Processing: janome (Japanese tokenizer)

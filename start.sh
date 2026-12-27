@@ -6,13 +6,18 @@ echo "=========================================="
 echo "EPGStation 録画データ管理ツール"
 echo "=========================================="
 
-# Pythonのバージョンチェック
+# Pythonのバージョンチェック（3.12以上必須）
 if ! command -v python3 &> /dev/null; then
-    echo "エラー: Python3がインストールされていません"
+    echo "エラー: Python 3.12 以上がインストールされていません"
     exit 1
 fi
 
 echo "Python バージョン: $(python3 --version)"
+
+if ! python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"; then
+    echo "エラー: Python 3.12 以上が必要です（現在: $(python3 --version)）"
+    exit 1
+fi
 
 # 依存パッケージのインストール確認
 if [ ! -d "venv" ]; then

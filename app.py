@@ -4,6 +4,13 @@ EPGStation 録画データ管理ツール
 docker-mirakurun-epgstationの録画データを一覧表示・削除するWebアプリケーション
 """
 
+import sys
+
+if sys.version_info < (3, 12):
+    sys.exit(
+        f"エラー: Python 3.12 以上が必要です（現在: Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}）"
+    )
+
 from flask import Flask, render_template, jsonify, request, send_from_directory, Response, stream_with_context
 from flask_cors import CORS
 import requests
