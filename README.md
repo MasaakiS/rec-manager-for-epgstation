@@ -1,6 +1,8 @@
-# EPGStation 録画データ管理ツール (RecManager)
+# rec-manager-for-epgstation（EPGStation 録画データ管理ツール）
 
-`docker-mirakurun-epgstation` の録画データを Web ブラウザから一覧表示・検索・番組名分析・動画再生・一括管理（削除 / エンコード / 保護）できる Web アプリケーションです。
+`docker-mirakurun-epgstation`（EPGStation）の録画データを Web ブラウザから一覧表示・検索・番組名分析・動画再生・一括管理（削除 / エンコード / 保護）できる、非公式の連携 Web アプリケーションです。
+
+![メイン画面（録画データ一覧・検索・ソート・一括管理）](docs/images/screenshot-main.png)
 
 ## 作成の背景
 
@@ -8,9 +10,16 @@
 
 本ツールは、削除・エンコード・保護といった操作をすべて **EPGStation v2 API 経由** で実行することで、EPGStation の DB との整合性を保ったまま安全かつ効率的に録画データを検索・分析・一括整理できるようにするために作成しました。
 
+```mermaid
+flowchart LR
+    Browser["Web ブラウザ"] <-->|"HTTP / REST API"| App["rec-manager-for-epgstation (Flask :5000)"]
+    App <-->|"EPGStation v2 API (取得・削除・エンコード・保護・配信)"| EPG["EPGStation (:8888)"]
+    EPG <--> DB["EPGStation DB / 録画ファイル"]
+```
+
 ## GitHubリポジトリ
 
-https://github.com/MasaakiS/RecManager
+https://github.com/MasaakiS/rec-manager-for-epgstation
 
 ## 特徴
 
@@ -23,6 +32,22 @@ https://github.com/MasaakiS/RecManager
 - ▶️ **ブラウザ内動画再生**: エンコード済み MP4 の直接ストリーミング再生（Range 対応）、TS ファイルの MP4 プロキシ再生、4:3 系映像のアスペクト比自動補正、M3U プレイリスト出力に対応
 - ⚙️ **自動設定検出**: EPGStation の `config.yml` から接続 URL を自動検出可能
 
+## 画面イメージ
+
+### 番組名分析ウィンドウ
+
+全録画データを「📖 ユーザー辞書 → 📋 EPGStation 予約ルール（連続ドラマ枠は作品別に自動細分化） → 🔍 自動抽出」の3段階で集計し、クリックでメイン画面に即座に絞り込めます。辞書未登録の番組はその場からワンクリックで辞書へ追加できます。
+
+![番組名分析ウィンドウ](docs/images/screenshot-analysis.png)
+
+### ユーザー辞書管理
+
+正規番組名・説明・別名（エイリアス）を Web UI から追加・編集・削除できます。別表記の番組タイトルを1つにまとめて分析・検索できるようになります。
+
+![ユーザー辞書管理モーダル](docs/images/screenshot-user-dict.png)
+
+> ※ スクリーンショット内の番組名・チャンネル名等はすべてサンプルデータです。
+
 ## 必要な環境
 
 - Python 3.8 以上
@@ -30,9 +55,10 @@ https://github.com/MasaakiS/RecManager
 
 ## インストール
 
-1. リポジトリディレクトリに移動
+1. リポジトリのクローンとディレクトリ移動
 ```bash
-cd /path/to/RecManager
+git clone https://github.com/MasaakiS/rec-manager-for-epgstation.git
+cd rec-manager-for-epgstation
 ```
 
 2. 仮想環境の作成と依存パッケージのインストール（推奨）
@@ -239,7 +265,7 @@ docker compose logs epgstation
 ## ファイル構成
 
 ```text
-RecManager/
+rec-manager-for-epgstation/
 ├── app.py                   # Flask アプリケーション（バックエンド API・番組名分析ロジック）
 ├── config.json.example      # アプリケーション設定ファイルのテンプレート（config.json にコピーして使用）
 ├── user_dict.csv.example    # ユーザー辞書のテンプレート（user_dict.csv は Web UI からも自動作成）
@@ -247,6 +273,8 @@ RecManager/
 ├── start.sh                 # 起動スクリプト
 ├── LICENSE                  # ライセンス（MIT）
 ├── README.md                # このファイル
+├── docs/
+│   └── images/              # README 用スクリーンショット画像
 └── static/
     ├── index.html           # メイン画面（録画一覧・操作 UI・辞書管理モーダル）
     ├── analysis.html        # 番組名分析ウィンドウ

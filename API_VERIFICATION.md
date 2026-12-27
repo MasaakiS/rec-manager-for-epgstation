@@ -102,7 +102,7 @@ DELETE /api/recorded/{id}/protect
 
 **理由**: RESTful APIの設計原則に従い、リソースの状態変更をより明確にするため専用エンドポイントに変更。
 
-## カスタムエンドポイント（RecManagerツール独自）
+## カスタムエンドポイント（rec-manager-for-epgstation 独自）
 
 このツールでは、EPGStation APIを複数回呼び出す処理をバックエンドで集約し、以下のカスタムエンドポイントを提供しています。
 

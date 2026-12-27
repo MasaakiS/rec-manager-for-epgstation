@@ -1,8 +1,8 @@
-# RecManager - AI Coding Agent Instructions
+# rec-manager-for-epgstation - AI Coding Agent Instructions
 
 ## 🎯 Project Overview
 
-RecManager is a Flask-based web application for managing recordings from EPGStation (docker-mirakurun-epgstation). It provides a browser-based UI to list, search, delete, encode, and protect TV recordings.
+`rec-manager-for-epgstation` is a Flask-based web application for managing recordings from EPGStation (docker-mirakurun-epgstation). It provides a browser-based UI to list, search, delete, encode, and protect TV recordings.
 
 **Key Tech Stack:**
 - Backend: Python 3.7+ with Flask 3.0.0
@@ -17,7 +17,7 @@ RecManager is a Flask-based web application for managing recordings from EPGStat
 1. **Backend (app.py)** - Flask REST API
    - **Configuration**: Auto-detects EPGStation via YAML config (docker-mirakurun-epgstation) or config.json
    - **Config Flow**: `find_epgstation_config()` → `load_epgstation_config()` → `detect_epgstation_url()` → `load_config()`
-   - **Default Port**: EPGStation API on `:8888`, RecManager web UI on `:5000`
+   - **Default Port**: EPGStation API on `:8888`, web UI on `:5000`
 
 2. **Frontend (static/)**
    - `index.html`: Main UI template
